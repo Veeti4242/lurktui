@@ -1,0 +1,170 @@
+//! Starts streamlink in the background and follows its log to tell whether
+//! the stream is opening, playing or failed.
+
+use std::{
+    fs::{self, File},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, Result, anyhow};
+
+use crate::{store, target::Target};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    /// Not playing yet, with streamlink's latest message.
+    Opening(String),
+    Playing,
+    /// The player was open and has been closed, or the stream ended.
+    Ended,
+    Failed(String),
+}
+
+pub struct Launch {
+    pub label: String,
+    child: Child,
+    log: PathBuf,
+}
+
+impl Launch {
+    pub fn start(target: &Target, quality: &str) -> Result<Self> {
+        let dir = store::log_dir()?;
+        fs::create_dir_all(&dir)?;
+        remove_old_logs(&dir);
+        let name: String = target
+            .label
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+        let log = dir.join(format!("{name}-{stamp}.log"));
+        let out = File::create(&log)?;
+
+        let mut cmd = Command::new("streamlink");
+        cmd.args(["--loglevel", "info", &target.url, quality])
+            // Titles can hold any character; without this Python may fail to log them.
+            .env("PYTHONUTF8", "1")
+            .stdin(Stdio::null())
+            .stderr(out.try_clone()?)
+            .stdout(out);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // A hidden console of its own: no window, and closing the terminal
+            // does not close the stream.
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let child = cmd.spawn().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => anyhow!("streamlink was not found on PATH"),
+            _ => anyhow!(e).context("cannot start streamlink"),
+        })?;
+        Ok(Self {
+            label: target.label.clone(),
+            child,
+            log,
+        })
+    }
+
+    pub fn status(&mut self) -> Status {
+        // Check for the exit first, so the log read after it is complete.
+        let exited = !matches!(self.child.try_wait(), Ok(None));
+        let log = fs::read(&self.log).unwrap_or_default();
+        read_status(&String::from_utf8_lossy(&log), exited)
+    }
+
+    pub fn cancel(&mut self) -> Result<()> {
+        self.child.kill().context("cannot stop streamlink")
+    }
+}
+
+fn read_status(log: &str, exited: bool) -> Status {
+    let playing = log.lines().any(|l| l.contains("[info] Starting player: "));
+    let error = log.lines().rev().find_map(|l| l.strip_prefix("error: "));
+    match (playing, exited) {
+        (true, false) => Status::Playing,
+        (true, true) => match error {
+            Some(e) if e.starts_with("Failed to start player") => Status::Failed(e.into()),
+            _ => Status::Ended,
+        },
+        (false, true) => Status::Failed(match error {
+            Some(e) if e.starts_with("No playable streams found") => "offline".into(),
+            Some(e) => e.into(),
+            None => last_message(log)
+                .unwrap_or("streamlink stopped without a message")
+                .into(),
+        }),
+        (false, false) => {
+            Status::Opening(last_message(log).unwrap_or("starting streamlink").into())
+        }
+    }
+}
+
+/// The last log line without its `[cli][info] ` prefix.
+fn last_message(log: &str) -> Option<&str> {
+    let line = log.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
+    Some(match line.split_once("] ") {
+        Some((prefix, rest)) if prefix.starts_with('[') => rest,
+        _ => line,
+    })
+}
+
+fn remove_old_logs(dir: &PathBuf) {
+    const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > KEEP));
+        if old && entry.path().extension().is_some_and(|e| e == "log") {
+            // A log still held open by a running stream cannot be removed; that is fine.
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FOUND: &str =
+        "[cli][info] Found matching plugin twitch for URL https://www.twitch.tv/x\n";
+
+    #[test]
+    fn follows_the_log() {
+        assert_eq!(
+            read_status("", false),
+            Status::Opening("starting streamlink".into())
+        );
+        let ads = format!("{FOUND}[plugins.twitch][info] Waiting for pre-roll ads to finish\n");
+        assert_eq!(
+            read_status(&ads, false),
+            Status::Opening("Waiting for pre-roll ads to finish".into())
+        );
+        let playing = format!("{FOUND}[cli][info] Starting player: C:\\mpv.exe\n");
+        assert_eq!(read_status(&playing, false), Status::Playing);
+        assert_eq!(
+            read_status(&format!("{playing}[cli][info] Player closed\n"), true),
+            Status::Ended
+        );
+    }
+
+    #[test]
+    fn reports_failures() {
+        let offline = format!("{FOUND}error: No playable streams found on this URL: https://x\n");
+        assert_eq!(
+            read_status(&offline, true),
+            Status::Failed("offline".into())
+        );
+        let other = format!("{FOUND}error: Unable to open URL\n");
+        assert_eq!(
+            read_status(&other, true),
+            Status::Failed("Unable to open URL".into())
+        );
+        let player =
+            "[cli][info] Starting player: mpv\nerror: Failed to start player: mpv (gone)\n";
+        assert!(matches!(read_status(player, true), Status::Failed(_)));
+    }
+}

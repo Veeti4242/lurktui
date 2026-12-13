@@ -1,0 +1,86 @@
+//! Files in `%APPDATA%\stream`: `config.toml` is written by the user only,
+//! `state.json` by the program only.
+
+use std::{fs, path::PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// Stream quality passed to streamlink, e.g. `best` or `720p60,720p,best`.
+    pub quality: String,
+    /// Seconds between live status updates in the list.
+    pub refresh_secs: u64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            quality: "best".into(),
+            refresh_secs: 60,
+        }
+    }
+}
+
+impl Config {
+    pub fn load() -> Result<Self> {
+        let path = dir()?.join("config.toml");
+        let mut config: Self = match fs::read_to_string(&path) {
+            Ok(text) => toml::from_str(&text).with_context(|| format!("in {}", path.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+        };
+        config.refresh_secs = config.refresh_secs.max(15);
+        Ok(config)
+    }
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    /// Client ID of the user's Twitch app (public, not a secret).
+    pub client_id: Option<String>,
+    /// Twitch logins, lower case.
+    pub favourites: Vec<String>,
+}
+
+impl State {
+    pub fn load() -> Result<Self> {
+        let path = dir()?.join("state.json");
+        match fs::read_to_string(&path) {
+            Ok(text) => {
+                serde_json::from_str(&text).with_context(|| format!("in {}", path.display()))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+        }
+    }
+
+    /// Re-reads the file, applies `change` and saves, so two open windows do
+    /// not overwrite each other's changes.
+    pub fn update(change: impl FnOnce(&mut Self)) -> Result<Self> {
+        let mut state = Self::load()?;
+        change(&mut state);
+        let dir = dir()?;
+        fs::create_dir_all(&dir)?;
+        let tmp = dir.join("state.json.tmp");
+        fs::write(&tmp, serde_json::to_string_pretty(&state)?)?;
+        fs::rename(&tmp, dir.join("state.json")).context("cannot save state.json")?;
+        Ok(state)
+    }
+}
+
+fn dir() -> Result<PathBuf> {
+    Ok(dirs::config_dir()
+        .context("no AppData folder")?
+        .join("stream"))
+}
+
+pub fn log_dir() -> Result<PathBuf> {
+    Ok(dirs::data_local_dir()
+        .context("no local AppData folder")?
+        .join("stream")
+        .join("logs"))
+}
