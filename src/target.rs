@@ -12,6 +12,16 @@ pub struct Target {
     /// Short name for messages and log files.
     pub label: String,
     pub url: String,
+    pub chat: Chat,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Chat {
+    /// Channel name.
+    Twitch(String),
+    /// Video ID.
+    YouTube(String),
+    None,
 }
 
 /// First path segments on twitch.tv that are pages, not channels.
@@ -60,7 +70,8 @@ impl Target {
         let login = name.to_ascii_lowercase();
         Ok(Self {
             url: format!("https://www.twitch.tv/{login}"),
-            label: login,
+            label: login.clone(),
+            chat: Chat::Twitch(login),
         })
     }
 
@@ -75,6 +86,7 @@ impl Target {
         Ok(Self {
             label: format!("@{name}"),
             url: format!("https://www.tiktok.com/@{name}/live"),
+            chat: Chat::None,
         })
     }
 
@@ -114,6 +126,7 @@ impl Target {
             ["videos", id] | [_, "v" | "video" | "videos", id] if is_id(id) => Ok(Self {
                 label: format!("vod {id}"),
                 url: format!("https://www.twitch.tv/videos/{id}"),
+                chat: Chat::None,
             }),
             ["videos", ..] | ["clip", ..] | [_, "clip", ..] | [] => {
                 bail!("not a Twitch channel link")
@@ -142,10 +155,12 @@ impl Target {
             [handle, ..] if handle.strip_prefix('@').is_some_and(is_name) => Ok(Self {
                 label: format!("youtube {handle}"),
                 url: format!("https://www.youtube.com/{handle}/live"),
+                chat: Chat::None,
             }),
             [kind @ ("channel" | "c" | "user"), name, ..] if is_name(name) => Ok(Self {
                 label: format!("youtube {name}"),
                 url: format!("https://www.youtube.com/{kind}/{name}/live"),
+                chat: Chat::None,
             }),
             _ => bail!("not a YouTube video or channel link"),
         }
@@ -164,6 +179,7 @@ impl Target {
         Ok(Self {
             label: format!("youtube {id}"),
             url: format!("https://www.youtube.com/watch?v={id}"),
+            chat: Chat::YouTube(id.to_owned()),
         })
     }
 }
@@ -228,6 +244,17 @@ mod tests {
             url("youtube.com/channel/UCabc"),
             "https://www.youtube.com/channel/UCabc/live"
         );
+    }
+
+    #[test]
+    fn chats() {
+        let chat = |s: &str| Target::parse(s).unwrap().chat;
+        assert_eq!(chat("XQC"), Chat::Twitch("xqc".into()));
+        assert_eq!(
+            chat("youtu.be/W7pvTphFYrA"),
+            Chat::YouTube("W7pvTphFYrA".into())
+        );
+        assert_eq!(chat("twitch.tv/videos/123"), Chat::None);
     }
 
     #[test]

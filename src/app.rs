@@ -1,7 +1,7 @@
 //! State of the channel list and what each key does. No terminal or network
 //! code, so it can be tested directly.
 
-use std::{collections::HashSet, time::Instant};
+use std::{collections::HashSet, process::Child, time::Instant};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -15,6 +15,7 @@ use crate::{
 #[derive(Debug, PartialEq)]
 pub enum Action {
     Open(Target),
+    Chat(Target),
     ToggleFavourite(String),
     Refresh,
     Quit,
@@ -57,6 +58,8 @@ pub struct App {
     /// Shown in place of the stream title until the next key press.
     pub message: Option<String>,
     pub launches: Vec<(Launch, Status)>,
+    /// Chat programs that were started, by target label.
+    pub chats: Vec<(String, Child)>,
     index: usize,
     /// Row the user moved to, so updates do not move the selection.
     selected: Option<String>,
@@ -129,20 +132,34 @@ impl App {
     pub fn launch_status(&self, key: &str) -> Option<&Status> {
         self.launches
             .iter()
-            .find(|(launch, _)| launch.label == key)
+            .find(|(launch, _)| launch.target.label == key)
             .map(|(_, status)| status)
     }
 
-    /// Updates the state of opened streams and drops the closed ones.
-    pub fn poll_launches(&mut self) {
+    /// Updates the state of opened streams and drops the closed ones. Returns
+    /// the streams that have just started playing.
+    pub fn poll_launches(&mut self) -> Vec<Target> {
+        let mut started = Vec::new();
         for (launch, status) in &mut self.launches {
-            *status = launch.status();
-            if let Status::Failed(reason) = status {
-                self.message = Some(format!("{}: {reason}", launch.label));
+            let new = launch.status();
+            if new == Status::Playing && *status != Status::Playing {
+                started.push(launch.target.clone());
             }
+            if let Status::Failed(reason) = &new {
+                self.message = Some(format!("{}: {reason}", launch.target.label));
+            }
+            *status = new;
         }
         self.launches
             .retain(|(_, s)| matches!(s, Status::Opening(_) | Status::Playing));
+        started
+    }
+
+    /// Whether a chat program started for this target is still running.
+    pub fn chat_is_open(&mut self, key: &str) -> bool {
+        self.chats
+            .retain_mut(|(_, child)| matches!(child.try_wait(), Ok(None)));
+        self.chats.iter().any(|(label, _)| label == key)
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Option<Action> {
@@ -162,6 +179,7 @@ impl App {
             KeyCode::Home => self.step(&rows, isize::MIN),
             KeyCode::End => self.step(&rows, isize::MAX),
             KeyCode::Enter => return self.open(&rows),
+            KeyCode::Tab => return self.chat(&rows),
             KeyCode::Esc => self.clear_filter(),
             KeyCode::Backspace if self.filtering => {
                 if self.filter.pop().is_none() {
@@ -179,6 +197,7 @@ impl App {
             KeyCode::Char('k') => self.step(&rows, -1),
             KeyCode::Char('g') => self.step(&rows, isize::MIN),
             KeyCode::Char('G') => self.step(&rows, isize::MAX),
+            KeyCode::Char('c') => return self.chat(&rows),
             KeyCode::Char('f') => return self.favourite(&rows),
             KeyCode::Char('o') => self.hide_offline = !self.hide_offline,
             KeyCode::Char('r') => return Some(Action::Refresh),
@@ -207,11 +226,19 @@ impl App {
         }
     }
 
+    fn selected_target(&self, rows: &[Row]) -> Option<Target> {
+        match &rows[self.selected_index(rows)?] {
+            Row::Channel { login, .. } => Target::twitch(login).ok(),
+            Row::Typed(target) => Some(target.clone()),
+        }
+    }
+
+    fn chat(&self, rows: &[Row]) -> Option<Action> {
+        self.selected_target(rows).map(Action::Chat)
+    }
+
     fn open(&mut self, rows: &[Row]) -> Option<Action> {
-        let target = match &rows[self.selected_index(rows)?] {
-            Row::Channel { login, .. } => Target::twitch(login).ok()?,
-            Row::Typed(target) => target.clone(),
-        };
+        let target = self.selected_target(rows)?;
         self.clear_filter();
         self.selected = Some(target.label.clone());
         if self.launch_status(&target.label).is_some() {
@@ -326,6 +353,18 @@ pub mod tests {
             Some(Action::Open(t)) => assert!(t.url.ends_with("watch?v=W7pvTphFYrA")),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn chat_for_the_selected_row() {
+        let mut app = sample();
+        let chat = |name| Some(Action::Chat(Target::parse(name).unwrap()));
+        press(&mut app, KeyCode::End); // offline channels have a chat too
+        assert_eq!(press(&mut app, KeyCode::Char('c')), chat("alpha"));
+        // While typing, "c" is text and Tab opens the chat.
+        type_text(&mut app, "/clintstevens");
+        assert_eq!(press(&mut app, KeyCode::Tab), chat("clintstevens"));
+        assert_eq!(app.filter, "clintstevens");
     }
 
     #[test]

@@ -80,9 +80,9 @@ pub fn draw(frame: &mut Frame, app: &App, table: &mut TableState) {
     frame.render_widget(line(), rule);
     frame.render_widget(detail_line(app, selected.map(|i| &rows[i])), detail);
     let keys = if app.filtering {
-        " enter watch   ctrl+f favourite   esc clear"
+        " enter watch   tab chat   ctrl+f favourite   esc clear"
     } else {
-        " enter watch   / find or open   f favourite   o offline   r refresh   q quit"
+        " enter watch  c chat  / find or open  f favourite  o offline  r refresh  q quit"
     };
     frame.render_widget(Line::from(keys).dark_gray(), help);
 }
@@ -152,7 +152,7 @@ fn detail_line<'a>(app: &'a App, row: Option<&Row>) -> Line<'a> {
     // What is being opened matters more than the title of the selected row.
     for (launch, status) in app.launches.iter().rev() {
         if let Status::Opening(step) = status {
-            return Line::from(format!(" opening {}: {step}", launch.label)).yellow();
+            return Line::from(format!(" opening {}: {step}", launch.target.label)).yellow();
         }
     }
     if app.need_login {

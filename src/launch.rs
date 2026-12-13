@@ -23,7 +23,7 @@ pub enum Status {
 }
 
 pub struct Launch {
-    pub label: String,
+    pub target: Target,
     child: Child,
     log: PathBuf,
 }
@@ -62,7 +62,7 @@ impl Launch {
             _ => anyhow!(e).context("cannot start streamlink"),
         })?;
         Ok(Self {
-            label: target.label.clone(),
+            target: target.clone(),
             child,
             log,
         })

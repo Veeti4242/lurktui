@@ -1,4 +1,5 @@
 mod app;
+mod chat;
 mod launch;
 mod store;
 mod target;
@@ -44,6 +45,9 @@ struct Cli {
     /// Stream quality, e.g. 720p60 (default: best, or the one in config.toml)
     #[arg(short, long)]
     quality: Option<String>,
+    /// Open the chat too
+    #[arg(short, long)]
+    chat: bool,
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -80,6 +84,7 @@ fn run(cli: Cli) -> Result<()> {
     if let Some(quality) = cli.quality {
         config.quality = quality;
     }
+    config.open_chat |= cli.chat;
     match cli.target {
         Some(text) => open_and_wait(&Target::parse(&text)?, &config),
         None if !io::stdout().is_terminal() => bail!("the channel list needs a terminal"),
@@ -109,7 +114,12 @@ fn open_and_wait(target: &Target, config: &Config) -> Result<()> {
                 shown = step;
             }
             Status::Opening(_) => {}
-            Status::Playing | Status::Ended => return Ok(()),
+            Status::Playing | Status::Ended => {
+                if config.open_chat {
+                    chat::open(target, &config.chat)?;
+                }
+                return Ok(());
+            }
             Status::Failed(reason) => bail!("{}: {reason}", target.label),
         }
         if cancelled.load(Ordering::Relaxed) {
@@ -190,7 +200,11 @@ fn show_list(
                 Update::Failed(e) => app.message = Some(format!("{e:#}")),
             }
         }
-        app.poll_launches();
+        for target in app.poll_launches() {
+            if config.open_chat {
+                open_chat(&mut app, &target, config);
+            }
+        }
         terminal.draw(|frame| ui::draw(frame, &app, &mut table))?;
 
         let mut refresh = asked.elapsed() >= Duration::from_secs(config.refresh_secs);
@@ -209,6 +223,7 @@ fn show_list(
                     }
                     Err(e) => app.message = Some(format!("{e:#}")),
                 },
+                Some(Action::Chat(target)) => open_chat(&mut app, &target, config),
                 Some(Action::ToggleFavourite(login)) => match toggle_favourite(&login) {
                     Ok(favourites) => app.favourites = favourites,
                     Err(e) => app.message = Some(format!("{e:#}")),
@@ -225,6 +240,20 @@ fn show_list(
             })?;
         }
     }
+}
+
+fn open_chat(app: &mut App, target: &Target, config: &Config) {
+    if app.chat_is_open(&target.label) {
+        app.message = Some(format!("the chat of {} is already open", target.label));
+        return;
+    }
+    app.message = Some(match chat::open(target, &config.chat) {
+        Ok(child) => {
+            app.chats.extend(child.map(|c| (target.label.clone(), c)));
+            format!("opened the chat of {}", target.label)
+        }
+        Err(e) => format!("{e:#}"),
+    });
 }
 
 fn toggle_favourite(login: &str) -> Result<Vec<String>> {

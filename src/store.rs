@@ -6,6 +6,8 @@ use std::{fs, path::PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::chat::{ChatApp, Named};
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -13,6 +15,10 @@ pub struct Config {
     pub quality: String,
     /// Seconds between live status updates in the list.
     pub refresh_secs: u64,
+    /// What opens the chat.
+    pub chat: ChatApp,
+    /// Open the chat together with every stream.
+    pub open_chat: bool,
 }
 
 impl Default for Config {
@@ -20,6 +26,8 @@ impl Default for Config {
         Self {
             quality: "best".into(),
             refresh_secs: 60,
+            chat: ChatApp::Named(Named::Auto),
+            open_chat: false,
         }
     }
 }
