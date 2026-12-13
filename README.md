@@ -7,7 +7,7 @@ stream                  list your Twitch channels, live ones first
 stream xqc              open a Twitch channel
 stream @name            open a TikTok live
 stream <link>           open a Twitch, YouTube or TikTok link
-stream xqc -q 720p60    choose the quality
+stream xqc -q 720p      at most 720p, this time only
 stream xqc --chat       open the chat too
 stream login            connect your Twitch account
 stream logout           disconnect it
@@ -28,19 +28,42 @@ stream login
 
 ## Keys
 
+`?` shows them in the list.
+
 | Key | Action |
 |---|---|
-| Enter | watch |
+| Enter | watch, or open the category |
+| c | open the chat, also of offline channels |
+| x | close the stream |
+| Q | quality, low latency and segments for this channel |
+| b | bell: notify when the channel goes live |
+| f | favourite: shown first |
+| y | copy the link |
+| Ctrl+Enter, Ctrl+O | open in the browser |
+| l | show or hide streamlink's output |
+| 1 2 3 4, Tab | Following, Top, Categories, Search |
+| / | filter or search; in Following also opens any name or link typed |
+| Esc | clear the text, leave the category |
 | Up/Down, j/k, PgUp/PgDn, g/G | move |
-| / | filter by channel or game; a name or link that is not listed can be opened too |
-| c (Tab while typing) | open the chat, also of offline channels |
-| f (Ctrl+F while typing) | add or remove a favourite, shown first |
 | o | hide or show offline channels |
 | r | refresh now, including newly followed channels |
-| Esc | clear the filter |
-| q, Ctrl+C | quit |
+| q, Ctrl+C | quit; streams keep playing |
 
-Marks: `●` live, `○` offline, `…` opening, `▶` playing, `★` favourite.
+While typing, Tab opens the chat, and Ctrl with b, f, l, x or y does the same as the letter.
+
+Marks: `●` live, `○` offline, `…` opening, `▶` playing, `★` favourite, `🔔` bell.
+
+## Notifications
+
+A channel with a bell gives a Windows notification when it goes live; clicking it opens the stream. This works only while the list is open.
+
+## Quality and delay
+
+`Q` saves these for one channel, and reopens the stream if it is playing. "default" uses `config.toml`, and then streamlink's own config.
+
+- **Quality**: "up to 720p" picks the best one that is not higher.
+- **Low latency**: less delay on Twitch, but buffers sooner on a bad connection.
+- **Segments**: how many pieces before the live position to start from (streamlink's `--hls-live-edge`). Fewer means less delay and more buffering. With low latency streamlink uses at most 2.
 
 ## Chat
 
@@ -55,14 +78,17 @@ YouTube chat opens in the browser and needs the link of the video. There is no c
 | What | Where |
 |---|---|
 | Settings (optional, written by you) | `%APPDATA%\stream\config.toml` |
-| Favourites and Client ID | `%APPDATA%\stream\state.json` |
+| Favourites, bells, channel settings and Client ID | `%APPDATA%\stream\state.json` |
 | Twitch login | Windows Credential Manager, `twitch.stream-tui` |
+| Name for notifications | registry, `HKCU\Software\Classes\AppUserModelId\stream-tui` |
 | streamlink logs, kept for 7 days | `%LOCALAPPDATA%\stream\logs` |
 
 `config.toml`, with the defaults:
 
 ```toml
-quality = "best"      # anything streamlink accepts, e.g. "720p60,720p,best"
+quality = "best"      # "720p" for at most 720p, or any streamlink quality
+# low_latency = true  # not set: as in streamlink's config
+# live_edge = 3       # not set: as in streamlink's config
 refresh_secs = 60     # how often the list updates, at least 15
 chat = "auto"         # or "chatterino", "browser", or a command (see below)
 open_chat = false     # true: open the chat with every stream
@@ -74,7 +100,7 @@ open_chat = false     # true: open the chat with every stream
 chat = ["chatuino", "--tab", "anonymous@{channel}"]
 ```
 
-Player and low-latency options stay in streamlink's own config.
+Player options stay in streamlink's own config.
 
 ## Code
 
@@ -84,7 +110,10 @@ Player and low-latency options stay in streamlink's own config.
 | `src/launch.rs` | starts streamlink in the background and reads its log for the status |
 | `src/chat.rs` | opens the chat in Chatterino, the browser or another program |
 | `src/twitch.rs` | Twitch login and API |
-| `src/app.rs`, `src/ui.rs` | the list: state and keys, and drawing |
+| `src/app.rs`, `src/panel.rs` | the list and its settings popup: state and keys |
+| `src/ui.rs` | drawing |
+| `src/list.rs` | the loop that loads data and carries out the actions |
+| `src/notify.rs` | Windows notifications |
 | `src/store.rs` | settings and favourites |
 
 `cargo test` needs no network or account.

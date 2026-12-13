@@ -43,6 +43,19 @@ pub struct Follow {
     pub name: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+pub struct Game {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+struct FoundChannel {
+    broadcaster_login: String,
+    display_name: String,
+    is_live: bool,
+}
+
 /// There is no usable login; the user has to run `stream login`.
 #[derive(Debug)]
 pub struct NeedLogin;
@@ -170,26 +183,83 @@ impl Client {
         self.all("channels/followed", &[("user_id", &id)])
     }
 
+    /// One page of live streams, most viewers first, and the cursor of the next.
+    pub fn streams(
+        &mut self,
+        game: Option<&str>,
+        after: Option<&str>,
+    ) -> Result<(Vec<LiveStream>, Option<String>)> {
+        let query: Vec<(&str, &str)> = game.map(|id| ("game_id", id)).into_iter().collect();
+        self.page("streams", &query, after)
+    }
+
+    /// One page of categories: the most watched ones, or those matching `search`.
+    pub fn games(
+        &mut self,
+        search: &str,
+        after: Option<&str>,
+    ) -> Result<(Vec<Game>, Option<String>)> {
+        if search.is_empty() {
+            self.page("games/top", &[], after)
+        } else {
+            self.page("search/categories", &[("query", search)], after)
+        }
+    }
+
+    /// Channels matching `search`: the live ones and the offline ones.
+    pub fn search(&mut self, search: &str) -> Result<(Vec<LiveStream>, Vec<Follow>)> {
+        let (found, _) =
+            self.page::<FoundChannel>("search/channels", &[("query", search)], None)?;
+        // The search does not tell the viewers, so the live streams are read again.
+        let logins: Vec<(&str, &str)> = found
+            .iter()
+            .filter(|c| c.is_live)
+            .map(|c| ("user_login", c.broadcaster_login.as_str()))
+            .collect();
+        let live: Vec<LiveStream> = if logins.is_empty() {
+            Vec::new()
+        } else {
+            self.page("streams", &logins, None)?.0
+        };
+        let offline = found
+            .iter()
+            .filter(|c| !live.iter().any(|s| s.login == c.broadcaster_login))
+            .map(|c| Follow {
+                login: c.broadcaster_login.clone(),
+                name: c.display_name.clone(),
+            })
+            .collect();
+        Ok((live, offline))
+    }
+
     /// Reads every page of a list.
     fn all<T: DeserializeOwned>(&mut self, path: &str, query: &[(&str, &str)]) -> Result<Vec<T>> {
         const MAX_PAGES: usize = 50;
         let mut items = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..MAX_PAGES {
-            let mut query = query.to_vec();
-            query.push(("first", "100"));
-            if let Some(cursor) = &cursor {
-                query.push(("after", cursor));
-            }
-            let mut page: Page<T> = serde_json::from_value(self.get(path, &query)?)
-                .context("unexpected reply from Twitch")?;
-            items.append(&mut page.data);
-            cursor = page.pagination.cursor.filter(|c| !c.is_empty());
+            let (mut page, next) = self.page(path, query, cursor.as_deref())?;
+            items.append(&mut page);
+            cursor = next;
             if cursor.is_none() {
                 break;
             }
         }
         Ok(items)
+    }
+
+    fn page<T: DeserializeOwned>(
+        &mut self,
+        path: &str,
+        query: &[(&str, &str)],
+        after: Option<&str>,
+    ) -> Result<(Vec<T>, Option<String>)> {
+        let mut query = query.to_vec();
+        query.push(("first", "100"));
+        query.extend(after.map(|cursor| ("after", cursor)));
+        let page: Page<T> = serde_json::from_value(self.get(path, &query)?)
+            .context("unexpected reply from Twitch")?;
+        Ok((page.data, page.pagination.cursor.filter(|c| !c.is_empty())))
     }
 
     fn get(&mut self, path: &str, query: &[(&str, &str)]) -> Result<Value> {

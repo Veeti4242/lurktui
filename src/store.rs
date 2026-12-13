@@ -1,18 +1,25 @@
 //! Files in `%APPDATA%\stream`: `config.toml` is written by the user only,
 //! `state.json` by the program only.
 
-use std::{fs, path::PathBuf};
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::chat::{ChatApp, Named};
+use crate::{
+    chat::{ChatApp, Named},
+    target::Target,
+};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Stream quality passed to streamlink, e.g. `best` or `720p60,720p,best`.
     pub quality: String,
+    /// Twitch low latency; unset leaves it to streamlink's own config.
+    pub low_latency: Option<bool>,
+    /// Segments to load from the live position; unset as above.
+    pub live_edge: Option<u8>,
     /// Seconds between live status updates in the list.
     pub refresh_secs: u64,
     /// What opens the chat.
@@ -25,6 +32,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             quality: "best".into(),
+            low_latency: None,
+            live_edge: None,
             refresh_secs: 60,
             chat: ChatApp::Named(Named::Auto),
             open_chat: false,
@@ -45,6 +54,29 @@ impl Config {
     }
 }
 
+/// How to play a stream. Unset values fall back to the config.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Playback {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quality: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub low_latency: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live_edge: Option<u8>,
+}
+
+impl Playback {
+    fn or(&self, config: &Config) -> Self {
+        let quality = self.quality.as_ref().unwrap_or(&config.quality);
+        Self {
+            quality: Some(quality.clone()),
+            low_latency: self.low_latency.or(config.low_latency),
+            live_edge: self.live_edge.or(config.live_edge),
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -52,9 +84,19 @@ pub struct State {
     pub client_id: Option<String>,
     /// Twitch logins, lower case.
     pub favourites: Vec<String>,
+    /// Twitch logins to notify about when they go live.
+    pub bells: Vec<String>,
+    /// Playback settings by target label.
+    pub channels: BTreeMap<String, Playback>,
 }
 
 impl State {
+    /// How to play this target: its own settings, then the config.
+    pub fn playback(&self, target: &Target, config: &Config) -> Playback {
+        let own = self.channels.get(&target.label);
+        own.unwrap_or(&Playback::default()).or(config)
+    }
+
     pub fn load() -> Result<Self> {
         let path = dir()?.join("state.json");
         match fs::read_to_string(&path) {
@@ -86,9 +128,8 @@ fn dir() -> Result<PathBuf> {
         .join("stream"))
 }
 
-pub fn log_dir() -> Result<PathBuf> {
+pub fn local_dir() -> Result<PathBuf> {
     Ok(dirs::data_local_dir()
         .context("no local AppData folder")?
-        .join("stream")
-        .join("logs"))
+        .join("stream"))
 }

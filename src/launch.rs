@@ -3,21 +3,27 @@
 
 use std::{
     fs::{self, File},
-    path::PathBuf,
+    io::Write,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, anyhow};
 
-use crate::{store, target::Target};
+use crate::{
+    store::{self, Playback},
+    target::Target,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
     /// Not playing yet, with streamlink's latest message.
     Opening(String),
     Playing,
-    /// The player was open and has been closed, or the stream ended.
+    /// The user closed the player.
+    Closed,
+    /// The stream ended by itself.
     Ended,
     Failed(String),
 }
@@ -25,12 +31,13 @@ pub enum Status {
 pub struct Launch {
     pub target: Target,
     child: Child,
-    log: PathBuf,
+    pub log: PathBuf,
 }
 
 impl Launch {
-    pub fn start(target: &Target, quality: &str) -> Result<Self> {
-        let dir = store::log_dir()?;
+    /// `playback` has the config's values filled in already.
+    pub fn start(target: &Target, playback: &Playback) -> Result<Self> {
+        let dir = store::local_dir()?.join("logs");
         fs::create_dir_all(&dir)?;
         remove_old_logs(&dir);
         let name: String = target
@@ -40,10 +47,18 @@ impl Launch {
             .collect();
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
         let log = dir.join(format!("{name}-{stamp}.log"));
-        let out = File::create(&log)?;
+        let mut out = File::create(&log)?;
+        let mut args = vec!["--loglevel".to_owned(), "info".to_owned()];
+        if playback.low_latency == Some(false)
+            && let Some(config) = config_without_low_latency()?
+        {
+            args.extend(["--config".to_owned(), config]);
+        }
+        args.extend(playback_args(playback, &target.url));
+        writeln!(out, "$ streamlink {}", args.join(" "))?;
 
         let mut cmd = Command::new("streamlink");
-        cmd.args(["--loglevel", "info", &target.url, quality])
+        cmd.args(&args)
             // Titles can hold any character; without this Python may fail to log them.
             .env("PYTHONUTF8", "1")
             .stdin(Stdio::null())
@@ -75,9 +90,109 @@ impl Launch {
         read_status(&String::from_utf8_lossy(&log), exited)
     }
 
-    pub fn cancel(&mut self) -> Result<()> {
-        self.child.kill().context("cannot stop streamlink")
+    /// Stops streamlink and the player.
+    pub fn close(&mut self) -> Result<()> {
+        // `streamlink.exe` only starts Python, which starts the player, so
+        // the whole tree has to go.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let id = self.child.id().to_string();
+            let _ = Command::new("taskkill")
+                .args(["/T", "/F", "/PID", &id])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        if let Ok(None) = self.child.try_wait() {
+            self.child.kill().context("cannot stop streamlink")?;
+        }
+        Ok(())
     }
+}
+
+fn playback_args(playback: &Playback, url: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    if playback.low_latency == Some(true) {
+        args.push("--twitch-low-latency".to_owned());
+    }
+    if let Some(edge) = playback.live_edge {
+        args.extend(["--hls-live-edge".to_owned(), edge.to_string()]);
+    }
+    let quality = playback.quality.as_deref().unwrap_or("best");
+    // "720p" means at most 720p, as the exact names differ between streams.
+    let height = quality
+        .strip_suffix('p')
+        .filter(|h| h.parse::<u16>().is_ok());
+    let quality = match height {
+        Some(height) => {
+            let above = format!(">{height}p60");
+            args.extend(["--stream-sorting-excludes".to_owned(), above]);
+            // The second one is for streams that only have higher qualities.
+            "best,worst-unfiltered"
+        }
+        None => quality,
+    };
+    args.extend([url.to_owned(), quality.to_owned()]);
+    args
+}
+
+/// Low latency and live edge as set in streamlink's own config.
+pub fn streamlink_defaults() -> (bool, u8) {
+    let text = streamlink_config()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .unwrap_or_default();
+    let option = |name: &str| text.lines().find_map(|l| option_value(l, name));
+    let edge = option("hls-live-edge").and_then(|v| v.parse().ok());
+    (option(LOW_LATENCY).is_some(), edge.unwrap_or(3))
+}
+
+const LOW_LATENCY: &str = "twitch-low-latency";
+
+/// The value of a `name=value` or `name` line of streamlink's config.
+fn option_value<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let rest = line.trim().trim_start_matches('-').strip_prefix(name)?;
+    let value = rest.trim_start();
+    match value.strip_prefix('=') {
+        Some(value) => Some(value.trim()),
+        None => (value.is_empty() || value.len() < rest.len()).then_some(value),
+    }
+}
+
+fn streamlink_config() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("streamlink").join("config"))
+}
+
+/// streamlink has no option to turn low latency off again, so if its config
+/// turns it on, it gets a copy of the config without that line.
+fn config_without_low_latency() -> Result<Option<String>> {
+    let Some(text) = streamlink_config().and_then(|path| fs::read_to_string(path).ok()) else {
+        return Ok(None);
+    };
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|l| option_value(l, LOW_LATENCY).is_none())
+        .collect();
+    if kept.len() == text.lines().count() {
+        return Ok(None);
+    }
+    let copy = store::local_dir()?.join("streamlink-config");
+    fs::write(&copy, kept.join("\n")).context("cannot write streamlink-config")?;
+    Ok(Some(copy.to_string_lossy().into_owned()))
+}
+
+/// The last lines of a log, for showing to the user.
+pub fn log_tail(log: &Path, lines: usize) -> Vec<String> {
+    let text = fs::read(log).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let all: Vec<&str> = text.lines().collect();
+    all[all.len().saturating_sub(lines)..]
+        .iter()
+        .map(|l| (*l).to_owned())
+        .collect()
 }
 
 fn read_status(log: &str, exited: bool) -> Status {
@@ -87,6 +202,7 @@ fn read_status(log: &str, exited: bool) -> Status {
         (true, false) => Status::Playing,
         (true, true) => match error {
             Some(e) if e.starts_with("Failed to start player") => Status::Failed(e.into()),
+            _ if log.contains("[info] Player closed") => Status::Closed,
             _ => Status::Ended,
         },
         (false, true) => Status::Failed(match error {
@@ -102,21 +218,21 @@ fn read_status(log: &str, exited: bool) -> Status {
     }
 }
 
-/// The last log line without its `[cli][info] ` prefix. Errors are left out:
-/// they are reported once streamlink has exited.
+/// The last log line without its `[cli][info] ` prefix. Leaves out the command
+/// line, and errors: those are reported once streamlink has exited.
 fn last_message(log: &str) -> Option<&str> {
     let line = log
         .lines()
         .rev()
         .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with("error: "))?;
+        .find(|l| !l.is_empty() && !l.starts_with("error: ") && !l.starts_with("$ "))?;
     Some(match line.split_once("] ") {
         Some((prefix, rest)) if prefix.starts_with('[') => rest,
         _ => line,
     })
 }
 
-fn remove_old_logs(dir: &PathBuf) {
+fn remove_old_logs(dir: &Path) {
     const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let old = entry
@@ -140,7 +256,7 @@ mod tests {
     #[test]
     fn follows_the_log() {
         assert_eq!(
-            read_status("", false),
+            read_status("$ streamlink x best\n", false),
             Status::Opening("starting streamlink".into())
         );
         let ads = format!("{FOUND}[plugins.twitch][info] Waiting for pre-roll ads to finish\n");
@@ -152,8 +268,40 @@ mod tests {
         assert_eq!(read_status(&playing, false), Status::Playing);
         assert_eq!(
             read_status(&format!("{playing}[cli][info] Player closed\n"), true),
-            Status::Ended
+            Status::Closed
         );
+        let ended = format!("{playing}[cli][info] Stream ended\n");
+        assert_eq!(read_status(&ended, true), Status::Ended);
+    }
+
+    #[test]
+    fn builds_arguments() {
+        let args = |quality: &str, low_latency, live_edge| {
+            let playback = Playback {
+                quality: Some(quality.into()),
+                low_latency,
+                live_edge,
+            };
+            playback_args(&playback, "URL").join(" ")
+        };
+        assert_eq!(args("best", None, None), "URL best");
+        assert_eq!(args("720p60,best", Some(false), None), "URL 720p60,best");
+        assert_eq!(
+            args("480p", Some(true), Some(1)),
+            "--twitch-low-latency --hls-live-edge 1 \
+             --stream-sorting-excludes >480p60 URL best,worst-unfiltered"
+        );
+    }
+
+    #[test]
+    fn reads_streamlink_options() {
+        assert_eq!(option_value("twitch-low-latency", LOW_LATENCY), Some(""));
+        assert_eq!(
+            option_value(" hls-live-edge = 4 ", "hls-live-edge"),
+            Some("4")
+        );
+        assert_eq!(option_value("# twitch-low-latency", LOW_LATENCY), None);
+        assert_eq!(option_value("hls-live-edge-x=4", "hls-live-edge"), None);
     }
 
     #[test]

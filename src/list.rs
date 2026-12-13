@@ -1,0 +1,273 @@
+//! Runs the list: reads keys, loads from Twitch and carries out the actions.
+
+use std::{
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result};
+use ratatui::{
+    DefaultTerminal,
+    crossterm::event::{self, Event, KeyEventKind},
+    widgets::TableState,
+};
+
+use crate::{
+    app::{Action, App, Page, Query},
+    chat,
+    launch::Launch,
+    notify,
+    store::{Config, Playback, State},
+    target::Target,
+    twitch::{self, Follow, LiveStream, NeedLogin},
+    ui,
+};
+
+enum Request {
+    Following { extra: Vec<String>, follows: bool },
+    Page { query: Query, after: Option<String> },
+}
+
+enum Update {
+    Live {
+        live: Vec<LiveStream>,
+        extra: Vec<String>,
+    },
+    Follows(Vec<Follow>),
+    Failed(anyhow::Error),
+    Page {
+        query: Query,
+        more: bool,
+        result: Result<Page>,
+    },
+}
+
+/// Talks to Twitch on its own thread so the list never freezes.
+fn start_worker() -> (mpsc::Sender<Request>, mpsc::Receiver<Update>) {
+    let (requests, inbox) = mpsc::channel::<Request>();
+    let (outbox, updates) = mpsc::channel();
+    thread::spawn(move || {
+        // Sending fails only when the list is closed, which also ends this loop.
+        for request in inbox {
+            match request {
+                Request::Following { extra, follows } => {
+                    if let Err(e) = load_following(extra, follows, &outbox) {
+                        let _ = outbox.send(Update::Failed(e));
+                    }
+                }
+                Request::Page { query, after } => {
+                    let result = load_page(&query, after.as_deref());
+                    let more = after.is_some();
+                    let _ = outbox.send(Update::Page {
+                        query,
+                        more,
+                        result,
+                    });
+                }
+            }
+        }
+    });
+    (requests, updates)
+}
+
+// The client is opened each time, so a login from another terminal is picked up.
+fn load_following(extra: Vec<String>, follows: bool, outbox: &mpsc::Sender<Update>) -> Result<()> {
+    let mut client = twitch::Client::open()?;
+    let live = client.live(&extra)?;
+    let _ = outbox.send(Update::Live { live, extra });
+    if follows {
+        let _ = outbox.send(Update::Follows(client.follows()?));
+    }
+    Ok(())
+}
+
+fn load_page(query: &Query, after: Option<&str>) -> Result<Page> {
+    let mut client = twitch::Client::open()?;
+    let mut page = Page::default();
+    match query {
+        Query::Streams(game) => {
+            let game = game.as_ref().map(|g| g.id.as_str());
+            (page.live, page.cursor) = client.streams(game, after)?;
+        }
+        Query::Games(text) => (page.games, page.cursor) = client.games(text, after)?,
+        Query::Channels(text) => (page.live, page.offline) = client.search(text)?,
+    }
+    page.at = Instant::now();
+    Ok(page)
+}
+
+pub fn run(terminal: &mut DefaultTerminal, config: Config, saved: State) -> Result<()> {
+    let refresh_every = Duration::from_secs(config.refresh_secs);
+    let mut app = App::new(config, saved);
+    let mut table = TableState::default();
+    let (requests, updates) = start_worker();
+    let (clicked, clicks) = mpsc::channel();
+    let mut have_follows = false;
+    let mut asked: Option<Instant> = None;
+    let mut refresh = false;
+
+    loop {
+        while let Ok(update) = updates.try_recv() {
+            match update {
+                Update::Live { live, extra } => {
+                    app.loading = false;
+                    for stream in app.set_live(live, extra) {
+                        if let Err(e) = notify::live(&stream, &clicked) {
+                            app.message = Some(format!("{} is live ({e:#})", stream.name));
+                        }
+                    }
+                }
+                Update::Follows(follows) => {
+                    app.follows = follows;
+                    have_follows = true;
+                }
+                Update::Failed(e) => {
+                    app.loading = false;
+                    if e.is::<NeedLogin>() {
+                        app.need_login = true;
+                    } else {
+                        app.message = Some(format!("{e:#}"));
+                    }
+                }
+                Update::Page {
+                    query,
+                    more,
+                    result,
+                } => app.add_page(query, more, result),
+            }
+        }
+        while let Ok(target) = clicks.try_recv() {
+            open(&mut app, &target);
+        }
+        for target in app.poll_launches() {
+            if app.config.open_chat {
+                open_chat(&mut app, &target);
+            }
+        }
+
+        let due = refresh || asked.is_none_or(|at| at.elapsed() >= refresh_every);
+        if due && !app.loading {
+            app.loading = true;
+            requests.send(Request::Following {
+                extra: app.extra_channels(),
+                follows: refresh || !have_follows,
+            })?;
+            asked = Some(Instant::now());
+            refresh = false;
+        }
+        if let Some((query, after)) = app.needed() {
+            app.pending = Some(query.clone());
+            requests.send(Request::Page { query, after })?;
+        }
+        terminal.draw(|frame| ui::draw(frame, &app, &mut table))?;
+
+        if event::poll(Duration::from_millis(200))?
+            && let Event::Key(key) = event::read()?
+            && key.kind != KeyEventKind::Release
+        {
+            match app.on_key(key) {
+                Some(Action::Quit) => return Ok(()),
+                Some(Action::Refresh) => refresh = true,
+                Some(action) => {
+                    if let Err(e) = act(&mut app, action) {
+                        app.message = Some(format!("{e:#}"));
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+fn act(app: &mut App, action: Action) -> Result<()> {
+    match action {
+        Action::Open(target) => open(app, &target),
+        Action::Chat(target) => open_chat(app, &target),
+        Action::Browse(url) => {
+            open::that_detached(&url).context("cannot open the browser")?;
+            app.message = Some(format!("opened {url}"));
+        }
+        Action::Copy(url) => {
+            arboard::Clipboard::new()
+                .and_then(|mut clipboard| clipboard.set_text(&url))
+                .context("cannot copy")?;
+            app.message = Some(format!("copied {url}"));
+        }
+        Action::ToggleFavourite(login) => {
+            app.saved = State::update(|s| {
+                toggle(&mut s.favourites, &login);
+            })?;
+        }
+        Action::ToggleBell(login) => {
+            let mut on = false;
+            app.saved = State::update(|s| on = toggle(&mut s.bells, &login))?;
+            app.message = Some(if on {
+                format!("bell on: you are told when {login} goes live while this is open")
+            } else {
+                format!("bell off for {login}")
+            });
+        }
+        Action::SavePlayback(target, playback) => save_playback(app, &target, playback)?,
+        Action::Refresh | Action::Quit => {}
+    }
+    Ok(())
+}
+
+fn open(app: &mut App, target: &Target) {
+    if app.launch_status(&target.label).is_some() {
+        return;
+    }
+    match Launch::start(target, &app.saved.playback(target, &app.config)) {
+        Ok(launch) => app.add_launch(launch),
+        Err(e) => app.message = Some(format!("{e:#}")),
+    }
+}
+
+fn open_chat(app: &mut App, target: &Target) {
+    if app.chat_is_open(&target.label) {
+        app.message = Some(format!("the chat of {} is already open", target.label));
+        return;
+    }
+    app.message = Some(match chat::open(target, &app.config.chat) {
+        Ok(child) => {
+            app.chats.extend(child.map(|c| (target.label.clone(), c)));
+            format!("opened the chat of {}", target.label)
+        }
+        Err(e) => format!("{e:#}"),
+    });
+}
+
+/// Saves the settings and applies them at once if the stream is open.
+fn save_playback(app: &mut App, target: &Target, playback: Playback) -> Result<()> {
+    let before = app.saved.playback(target, &app.config);
+    app.saved = State::update(|s| {
+        if playback == Playback::default() {
+            s.channels.remove(&target.label);
+        } else {
+            s.channels.insert(target.label.clone(), playback);
+        }
+    })?;
+    let changed = app.saved.playback(target, &app.config) != before;
+    if changed && app.close(&target.label) {
+        open(app, target);
+        app.message = None; // the progress is shown instead
+    } else {
+        app.message = Some(format!("saved for {}", target.label));
+    }
+    Ok(())
+}
+
+/// Adds or removes the entry; `true` if it is now in the list.
+fn toggle(list: &mut Vec<String>, login: &str) -> bool {
+    match list.iter().position(|l| l == login) {
+        Some(i) => {
+            list.remove(i);
+            false
+        }
+        None => {
+            list.push(login.to_owned());
+            true
+        }
+    }
+}

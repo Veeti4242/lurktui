@@ -4,55 +4,62 @@
 use jiff::Timestamp;
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout},
+    layout::{Constraint, Layout, Rect},
     style::{Style, Stylize},
     text::{Line, Span, Text},
     widgets::{
-        Block, Borders, Cell, HighlightSpacing, Paragraph, Row as TableRow, Table, TableState,
+        Block, Borders, Cell, Clear, HighlightSpacing, Paragraph, Row as TableRow, Table,
+        TableState,
     },
 };
 
 use crate::{
-    app::{App, Row},
-    launch::Status,
+    app::{App, Query, Row, View},
+    launch::{Status, log_tail},
+    panel::Panel,
 };
 
+const HELP: &[(&str, &str)] = &[
+    ("enter", "watch, or open the category"),
+    ("c", "chat"),
+    ("x", "close the stream"),
+    ("Q", "quality, low latency and segments"),
+    ("b", "bell: notify when the channel goes live"),
+    ("f", "favourite: keep at the top"),
+    ("y", "copy the link"),
+    ("ctrl+enter, ctrl+o", "open in the browser"),
+    ("l", "show or hide streamlink's output"),
+    ("/", "find, or type a name or link to open"),
+    ("1 2 3 4, tab", "following, top, categories, search"),
+    ("esc", "clear the text, leave the category"),
+    ("j k g G, arrows", "move"),
+    ("o", "hide or show offline channels"),
+    ("r", "refresh"),
+    ("q", "quit; streams keep playing"),
+    ("", ""),
+    ("while typing", "tab: chat, ctrl+ b f l x y: as above"),
+];
+
 pub fn draw(frame: &mut Frame, app: &App, table: &mut TableState) {
-    let [header, prompt, list, rule, detail, help] = Layout::vertical([
+    let area = frame.area();
+    let log_height = if app.show_log {
+        (area.height / 3).clamp(4, 14)
+    } else {
+        0
+    };
+    let [header, prompt, list, log, rule, detail, help] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Min(1),
+        Constraint::Length(log_height),
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
     ])
-    .areas(frame.area());
+    .areas(area);
 
-    let line = || {
-        Block::new()
-            .borders(Borders::TOP)
-            .border_style(Style::new().dark_gray())
-    };
-    let title = Line::from(vec![
-        " stream ".magenta().bold(),
-        format!("{} live ", app.live.len()).into(),
-    ]);
-    let updated = match app.updated {
-        _ if app.loading => " updating... ".to_owned(),
-        Some(at) => format!(" updated {} ago ", ago(at.elapsed().as_secs())),
-        None => String::new(),
-    };
-    let updated = Line::from(updated).dark_gray().right_aligned();
-    frame.render_widget(line().title(title).title(updated), header);
-
-    if app.filtering || !app.filter.is_empty() {
-        let text = Line::from(vec![" / ".cyan().bold(), app.filter.as_str().into()]);
-        if app.filtering {
-            let x = prompt.x + (text.width() as u16).min(prompt.width.saturating_sub(1));
-            frame.set_cursor_position((x, prompt.y));
-        }
-        frame.render_widget(text, prompt);
-    }
+    draw_header(frame, app, header);
+    draw_prompt(frame, app, prompt);
 
     let rows = app.rows();
     let selected = app.selected_index(&rows);
@@ -64,6 +71,7 @@ pub fn draw(frame: &mut Frame, app: &App, table: &mut TableState) {
         let widths = [
             Constraint::Length(1),
             Constraint::Length(1),
+            Constraint::Length(2),
             Constraint::Length(22),
             Constraint::Fill(1),
             Constraint::Length(7),
@@ -77,19 +85,171 @@ pub fn draw(frame: &mut Frame, app: &App, table: &mut TableState) {
         frame.render_stateful_widget(widget, list, table);
     }
 
+    let row = selected.map(|i| &rows[i]);
+    if app.show_log {
+        draw_log(frame, app, row, log);
+    }
     frame.render_widget(line(), rule);
-    frame.render_widget(detail_line(app, selected.map(|i| &rows[i])), detail);
-    let keys = if app.filtering {
-        " enter watch   tab chat   ctrl+f favourite   esc clear"
-    } else {
-        " enter watch  c chat  / find or open  f favourite  o offline  r refresh  q quit"
+    frame.render_widget(detail_line(app, row), detail);
+    let searching = matches!(app.view, View::Search | View::Categories);
+    let keys = match (app.filtering, searching) {
+        (true, true) => " enter done   tab chat   esc clear",
+        (true, false) => " enter watch   tab chat   ctrl+f favourite   ctrl+b bell   esc clear",
+        _ => " enter watch  c chat  x close  b bell  Q quality  l log  / find  ? keys  q quit",
     };
     frame.render_widget(Line::from(keys).dark_gray(), help);
+
+    if let Some(panel) = &app.panel {
+        draw_panel(frame, app, panel);
+    }
+    if app.show_help {
+        draw_help(frame);
+    }
+}
+
+fn line() -> Block<'static> {
+    Block::new()
+        .borders(Borders::TOP)
+        .border_style(Style::new().dark_gray())
+}
+
+fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
+    let mut title = vec![" stream ".magenta().bold()];
+    let following = match app.live.len() {
+        0 => "Following".to_owned(),
+        live => format!("Following ({live} live)"),
+    };
+    let category = matches!(app.view, View::Category(_));
+    for (key, name, current) in [
+        ("1", following.as_str(), app.view == View::Following),
+        ("2", "Top", app.view == View::Top),
+        ("3", "Categories", app.view == View::Categories || category),
+        ("4", "Search", app.view == View::Search),
+    ] {
+        title.push(format!(" {key} ").dark_gray());
+        let name = format!("{name} ");
+        title.push(if current {
+            name.bold()
+        } else {
+            name.dark_gray()
+        });
+    }
+    let page = app.query().and_then(|q| app.pages.get(&q));
+    let (loading, at) = match app.view {
+        View::Following => (app.loading, app.updated),
+        _ => (app.pending.is_some(), page.map(|p| p.at)),
+    };
+    let updated = match at {
+        _ if loading => " loading... ".to_owned(),
+        Some(at) => format!(" {} ago ", ago(at.elapsed().as_secs())),
+        None => String::new(),
+    };
+    let updated = Line::from(updated).dark_gray().right_aligned();
+    frame.render_widget(line().title(Line::from(title)).title(updated), area);
+}
+
+fn draw_prompt(frame: &mut Frame, app: &App, area: Rect) {
+    if app.filtering || !app.filter.is_empty() {
+        let text = Line::from(vec![" / ".cyan().bold(), app.filter.as_str().into()]);
+        if app.filtering && app.panel.is_none() && !app.show_help {
+            let x = area.x + (text.width() as u16).min(area.width.saturating_sub(1));
+            frame.set_cursor_position((x, area.y));
+        }
+        frame.render_widget(text, area);
+    } else if let View::Category(game) = &app.view {
+        let name = format!(" {} ", game.name);
+        let text = Line::from(vec![name.cyan().bold(), " esc back".dark_gray()]);
+        frame.render_widget(text, area);
+    }
+}
+
+fn draw_log(frame: &mut Frame, app: &App, row: Option<&Row>, area: Rect) {
+    let (title, lines) = match app.log(row) {
+        Some((label, path)) => {
+            let lines = log_tail(path, area.height.saturating_sub(1).into());
+            (format!(" streamlink: {label} "), lines)
+        }
+        None => {
+            let text = "   nothing opened from this list yet".to_owned();
+            (" streamlink ".to_owned(), vec![text])
+        }
+    };
+    let width = usize::from(area.width).saturating_sub(2).max(1);
+    let mut text: Vec<Line> = Vec::new();
+    for line in lines {
+        let style = if line.starts_with("error: ") {
+            Style::new().red()
+        } else if line.starts_with("$ ") {
+            Style::new().cyan()
+        } else {
+            Style::new()
+        };
+        let chars: Vec<char> = line.chars().collect();
+        for part in chars.chunks(width) {
+            let part: String = part.iter().collect();
+            text.push(Line::styled(format!(" {part}"), style));
+        }
+    }
+    // The end is what matters if it does not all fit.
+    let room = usize::from(area.height).saturating_sub(1);
+    text.drain(..text.len().saturating_sub(room));
+    let block = line().title(title.yellow());
+    frame.render_widget(Paragraph::new(text).block(block), area);
+}
+
+fn popup(frame: &mut Frame, title: String, lines: Vec<Line>) {
+    let width = lines.iter().map(Line::width).max().unwrap_or(0);
+    let width = (width.max(title.chars().count()) + 4) as u16;
+    let height = lines.len() as u16 + 2;
+    let area = frame
+        .area()
+        .centered(Constraint::Length(width), Constraint::Length(height));
+    let block = Block::bordered()
+        .border_style(Style::new().magenta())
+        .title(title.bold());
+    frame.render_widget(Clear, area);
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn draw_panel(frame: &mut Frame, app: &App, panel: &Panel) {
+    let mut lines = vec![Line::default()];
+    for (i, (name, value, note)) in panel.fields().into_iter().enumerate() {
+        let current = i == panel.field;
+        let mark = if current { " > " } else { "   " };
+        let value = if current {
+            format!("< {value} >").cyan().bold()
+        } else {
+            format!("  {value}  ").into()
+        };
+        let gap = " ".repeat(20_usize.saturating_sub(value.width()));
+        lines.push(Line::from(vec![
+            mark.magenta().bold(),
+            format!("{name:<13}").into(),
+            value,
+            gap.into(),
+            format!("{note:<34}").dark_gray(),
+        ]));
+    }
+    lines.push(Line::default());
+    let open = app.launch_status(&panel.target.label).is_some();
+    let save = if open { "save and reopen" } else { "save" };
+    let keys = format!("   left/right change   enter {save}   esc cancel");
+    lines.push(Line::from(keys).dark_gray());
+    popup(frame, format!(" {} ", panel.target.label), lines);
+}
+
+fn draw_help(frame: &mut Frame) {
+    let lines = HELP
+        .iter()
+        .map(|(key, what)| Line::from(vec![format!("  {key:<20}").cyan(), (*what).into()]))
+        .collect();
+    popup(frame, " keys ".into(), lines);
 }
 
 fn table_row<'a>(app: &App, row: &Row, now: Timestamp) -> TableRow<'a> {
     let mut mark = "○".dark_gray();
     let mut star = Span::raw(" ");
+    let mut ring = Span::raw(" ");
     let mut middle = String::new();
     let (mut viewers, mut up) = (String::new(), String::new());
     let mut dim = false;
@@ -99,17 +259,28 @@ fn table_row<'a>(app: &App, row: &Row, now: Timestamp) -> TableRow<'a> {
             middle = format!("open {}", target.url);
             target.label.clone()
         }
+        Row::Category(game) => {
+            // The name may be longer than the column for channel names.
+            return TableRow::new(
+                [Cell::from(""), Cell::from(""), Cell::from("")]
+                    .into_iter()
+                    .chain([Cell::from(game.name.clone()).column_span(4)]),
+            );
+        }
         Row::Channel {
             name,
             favourite,
+            bell,
             live,
             ..
         } => {
             if *favourite {
                 star = "★".yellow();
             }
-            if let Some(i) = live {
-                let stream = &app.live[*i];
+            if *bell {
+                ring = "🔔".yellow();
+            }
+            if let Some(stream) = live {
                 mark = "●".red();
                 middle = stream.game.clone();
                 viewers = count(stream.viewers);
@@ -117,7 +288,7 @@ fn table_row<'a>(app: &App, row: &Row, now: Timestamp) -> TableRow<'a> {
             } else {
                 dim = true;
                 // Without a successful update, "offline" would be a guess.
-                if app.updated.is_some() {
+                if app.updated.is_some() || app.view == View::Search {
                     middle = "offline".into();
                 }
             }
@@ -137,6 +308,7 @@ fn table_row<'a>(app: &App, row: &Row, now: Timestamp) -> TableRow<'a> {
     let cells = TableRow::new([
         Cell::from(mark),
         Cell::from(star),
+        Cell::from(ring),
         Cell::from(name),
         Cell::from(middle).style(middle_style),
         Cell::from(Text::from(viewers).right_aligned()),
@@ -159,16 +331,21 @@ fn detail_line<'a>(app: &'a App, row: Option<&Row>) -> Line<'a> {
         return Line::from(" no live status: not logged in to Twitch (run: stream login)").yellow();
     }
     match row {
-        Some(Row::Channel { live: Some(i), .. }) => Line::from(format!(" {}", app.live[*i].title)),
+        Some(Row::Channel { live: Some(s), .. }) => Line::from(format!(" {}", s.title)),
         _ => Line::default(),
     }
 }
 
 fn empty_text(app: &App) -> Text<'static> {
-    let lines: &[&str] = if app.loading {
+    let query = app.query();
+    let loading = match &query {
+        None => app.view == View::Following && app.loading,
+        Some(query) => !app.pages.contains_key(query),
+    };
+    let lines: &[&str] = if loading {
         &["loading..."]
-    } else if !app.filter.is_empty() {
-        &["nothing found"]
+    } else if app.view == View::Search && query.is_none() {
+        &["Type to search all Twitch channels, or paste a link."]
     } else if app.need_login {
         &[
             "Your Twitch follows will be listed here.",
@@ -177,6 +354,10 @@ fn empty_text(app: &App) -> Text<'static> {
             "/               type a channel name or paste a link to open it now",
             "ctrl+f          while typing: keep that channel in this list",
         ]
+    } else if matches!(query, Some(Query::Streams(_))) && app.filter.is_empty() {
+        &["no live streams"]
+    } else if !app.filter.is_empty() {
+        &["nothing found"]
     } else {
         &["no channels to show"]
     };
@@ -219,6 +400,11 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     use super::*;
+    use crate::{
+        app::{Page, tests as sample},
+        store::{Config, Playback, State},
+        target::Target,
+    };
 
     fn screen(app: &App, width: u16, height: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -228,35 +414,79 @@ mod tests {
         terminal.backend().to_string()
     }
 
-    #[test]
-    fn shows_channels_and_title() {
-        let mut app = crate::app::tests::sample();
-        app.updated = Some(std::time::Instant::now());
-        let text = screen(&app, 80, 12);
+    fn check(app: &App, parts: &[&str]) {
+        let text = screen(app, 84, 24);
         println!("{text}");
-        for part in [
-            "3 live",
-            "41.7k",
-            "2h05m",
-            "offline",
-            "★",
-            "Bravo plays Chess",
-        ] {
+        for part in parts {
             assert!(text.contains(part), "no {part:?} in:\n{text}");
         }
     }
 
+    fn sample_panel() -> Panel {
+        let target = Target::parse("bravo").unwrap();
+        Panel::new(target, Playback::default(), &Config::default())
+    }
+
+    #[test]
+    fn shows_channels_and_title() {
+        let mut app = sample::sample();
+        app.updated = Some(std::time::Instant::now());
+        check(
+            &app,
+            &[
+                "(3 live)",
+                "41.7k",
+                "2h05m",
+                "offline",
+                "★",
+                "🔔",
+                "Bravo plays Chess",
+            ],
+        );
+    }
+
+    #[test]
+    fn shows_categories_and_search() {
+        let mut app = sample::sample();
+        app.view = View::Categories;
+        let name = "A Game With Quite A Long Name: Remastered Edition";
+        let page = Page {
+            games: vec![sample::game(name)],
+            ..Page::default()
+        };
+        app.add_page(Query::Games(String::new()), false, Ok(page));
+        check(&app, &[name]);
+        app.view = View::Search;
+        check(&app, &["Type to search"]);
+    }
+
+    #[test]
+    fn shows_popups_and_log() {
+        let mut app = sample::sample();
+        app.show_log = true;
+        check(&app, &[" streamlink ", "nothing opened"]);
+        app.panel = Some(sample_panel());
+        check(&app, &["Low latency", "Segments"]);
+        app.panel = None;
+        app.show_help = true;
+        check(&app, &["copy the link", "while typing"]);
+    }
+
     #[test]
     fn survives_any_size() {
-        let mut app = crate::app::tests::sample();
+        let mut app = sample::sample();
         app.filter = "a".into();
         app.filtering = true;
+        app.show_log = true;
         for (w, h) in [(1, 1), (10, 3), (30, 6), (300, 80)] {
             screen(&app, w, h);
+            app.panel = Some(sample_panel());
+            app.show_help = true;
+            screen(&app, w, h);
         }
-        let mut app = App::default();
+        let mut app = App::new(Config::default(), State::default());
         app.need_login = true;
-        println!("{}", screen(&app, 80, 12));
+        check(&app, &["stream login"]);
     }
 
     #[test]
