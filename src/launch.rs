@@ -102,9 +102,14 @@ fn read_status(log: &str, exited: bool) -> Status {
     }
 }
 
-/// The last log line without its `[cli][info] ` prefix.
+/// The last log line without its `[cli][info] ` prefix. Errors are left out:
+/// they are reported once streamlink has exited.
 fn last_message(log: &str) -> Option<&str> {
-    let line = log.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
+    let line = log
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("error: "))?;
     Some(match line.split_once("] ") {
         Some((prefix, rest)) if prefix.starts_with('[') => rest,
         _ => line,
@@ -158,6 +163,10 @@ mod tests {
             read_status(&offline, true),
             Status::Failed("offline".into())
         );
+        let Status::Opening(step) = read_status(&offline, false) else {
+            panic!("still running")
+        };
+        assert!(step.starts_with("Found"), "{step}");
         let other = format!("{FOUND}error: Unable to open URL\n");
         assert_eq!(
             read_status(&other, true),
