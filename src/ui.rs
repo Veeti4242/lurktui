@@ -426,7 +426,7 @@ fn empty_text(app: &App) -> Text<'static> {
     Text::from(text)
 }
 
-fn count(n: u64) -> String {
+pub fn count(n: u64) -> String {
     match n {
         0..=999 => n.to_string(),
         1_000..=999_949 => format!("{:.1}k", n as f64 / 1_000.0),
@@ -434,7 +434,7 @@ fn count(n: u64) -> String {
     }
 }
 
-fn uptime(secs: i64) -> String {
+pub fn uptime(secs: i64) -> String {
     let (h, m) = (secs / 3600, secs / 60 % 60);
     if h > 0 {
         format!("{h}h{m:02}m")

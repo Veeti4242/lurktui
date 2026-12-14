@@ -4,6 +4,7 @@ mod chat;
 mod cover;
 mod launch;
 mod list;
+mod live;
 mod notify;
 mod panel;
 mod store;
@@ -51,6 +52,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Print which of your Twitch channels are live
+    Live {
+        /// As JSON, with titles and links
+        #[arg(long)]
+        json: bool,
+    },
     /// Connect your Twitch account
     Login {
         /// Use a Twitch app of your own instead of the built-in one
@@ -81,6 +88,7 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Cmd::Login { own_app }) => return twitch::login(own_app),
+        Some(Cmd::Live { json }) => return live::print(json),
         Some(Cmd::Logout) => return twitch::logout(),
         Some(Cmd::Extension) => return browser::install(),
         None => {}

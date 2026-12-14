@@ -31,6 +31,7 @@ Pull requests are checked with the last three.
 | `src/ui.rs` | drawing |
 | `src/cover.rs` | loads category covers and draws them as characters |
 | `src/list.rs` | the loop that loads data and carries out the actions |
+| `src/live.rs` | `stream live` |
 | `src/notify.rs` | Windows notifications |
 | `src/browser.rs`, `extension/` | the browser extension, and the part that answers it |
 | `src/store.rs` | settings and saved state |

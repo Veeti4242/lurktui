@@ -55,6 +55,7 @@ stream @name            open a TikTok live
 stream <link>           open a Twitch, YouTube or TikTok link
 stream xqc -q 720p      at most 720p, this time only
 stream xqc --chat       open the chat too
+stream live             print who is live, for scripts (see below)
 stream logout           disconnect your Twitch account
 ```
 
@@ -106,6 +107,21 @@ Press `b` on a channel to get a Windows notification when it goes live. Clicking
 Twitch chat opens in Chatterino if it is installed (`winget install ChatterinoTeam.Chatterino`, or its 7TV version), in a window with just that channel. Otherwise it opens in the browser. You can read without logging in to Chatterino. To write, and to see badges, log in there under Settings, Accounts; until then it shows "Failed to load channel badges - OAuth token is missing", which is harmless.
 
 YouTube chat opens in the browser and needs the link of the video. There is no chat for TikTok.
+
+### Scripts
+
+`stream live` prints your live channels, most viewers first, with category, viewers and uptime. `stream live --json` adds the title, link and start time, with exact viewer numbers. In PowerShell:
+
+```powershell
+# Only one category
+stream live | Select-String "Path of Exile"
+
+# Open the most watched stream of a category
+$live = stream live --json | Out-String | ConvertFrom-Json
+stream ($live | Where-Object category -eq "Path of Exile 2" | Select-Object -First 1).channel
+```
+
+`stream NAME` returns once the stream plays, and fails with a message if it cannot be opened.
 
 ## Browser extension
 
