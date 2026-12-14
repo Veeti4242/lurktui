@@ -1,7 +1,10 @@
 //! Opens a stream's chat in Chatterino, the browser or a program of the
 //! user's choice.
 
-use std::process::{Child, Command, Stdio};
+use std::{
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -84,12 +87,26 @@ fn chatterino(channel: &str) -> Result<Option<Child>> {
     cmd.args(&args);
     // Until Chatterino has saved a window position, `--channels` makes it
     // ask about "windows out of bounds". This variable skips that check.
-    let layout = dirs::config_dir().map(|d| d.join("Chatterino2/Settings/window-layout.json"));
-    if cfg!(windows) && layout.is_some_and(|l| !l.exists()) {
+    if !chatterino_layouts().iter().any(|l| l.exists()) {
         cmd.env("I3SOCK", "1");
     }
     let child = quiet(&mut cmd).spawn();
     child.map(Some).context("cannot start Chatterino")
+}
+
+/// Where Chatterino may have saved its windows.
+fn chatterino_layouts() -> Vec<PathBuf> {
+    let folders = if cfg!(windows) {
+        vec![dirs::config_dir().map(|d| d.join("Chatterino2"))]
+    } else {
+        let flatpak = ".var/app/com.chatterino.chatterino/data/chatterino";
+        vec![
+            dirs::data_dir().map(|d| d.join("chatterino")),
+            dirs::home_dir().map(|d| d.join(flatpak)),
+        ]
+    };
+    let layout = |folder: PathBuf| folder.join("Settings/window-layout.json");
+    folders.into_iter().flatten().map(layout).collect()
 }
 
 fn custom(command: &[String], channel: &str) -> Result<Child> {
