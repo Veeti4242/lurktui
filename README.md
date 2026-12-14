@@ -200,6 +200,7 @@ Everything in [streamlink's own config](https://streamlink.github.io/cli/config.
 ## If something does not work
 
 - **A stream does not open**: press `l` to see what streamlink says, including the exact command. Updating streamlink fixes most problems after a site has changed.
+- **On Linux the video closes after a moment**: mpv 0.40 does this when it finds no graphics driver, as in WSL and some virtual machines. Add the line `player-args=--vo=x11` to `~/.config/streamlink/config`.
 - **"mpv was not found"**: install it as above, or set `player` in streamlink's config to its full path.
 - **"not logged in to Twitch"**: run `stream login`. A login expires after 30 days without use.
 - **The extension cannot find the program**: run `stream extension` again.
