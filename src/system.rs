@@ -55,7 +55,26 @@ mod imp {
     /// its output.
     pub fn detach(command: &mut Command) -> &mut Command {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        keep_output();
         command.creation_flags(CREATE_NO_WINDOW)
+    }
+
+    /// Windows hands every inheritable handle to a new program, also when it
+    /// gets other output. Whoever reads this program's output through a pipe
+    /// would then wait until the player is closed.
+    fn keep_output() {
+        use windows_sys::Win32::{
+            Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation},
+            System::Console::{
+                GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+            },
+        };
+
+        for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            // SAFETY: plain calls on this process's own standard handles. They
+            // stay open; a missing one only makes the call fail.
+            unsafe { SetHandleInformation(GetStdHandle(id), HANDLE_FLAG_INHERIT, 0) };
+        }
     }
 
     /// Stops a program and everything it has started: `streamlink.exe` only
