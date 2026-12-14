@@ -6,6 +6,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -99,6 +100,13 @@ impl Launch {
     pub fn close(&mut self) -> Result<()> {
         if let Ok(None) = self.child.try_wait() {
             system::stop_all(&self.child);
+        }
+        // On Linux streamlink is asked to stop and may have a pipe to remove.
+        for _ in 0..20 {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(50));
         }
         if let Ok(None) = self.child.try_wait() {
             self.child.kill().context("cannot stop streamlink")?;
