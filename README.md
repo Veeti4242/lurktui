@@ -136,7 +136,7 @@ Extras (`5`) is your own list of streams from YouTube, TikTok and Kick, and show
 
 The link of a YouTube video adds its channel, so the next stream is found too. Bells work here as well.
 
-These sites have no open list of who is live, so streamlink looks at each one, which takes a few seconds. This happens every two minutes while Extras is shown, and otherwise only for those with a bell.
+No login or API key is needed for this: streamlink looks at each one, which takes a few seconds. This happens every two minutes while Extras is shown, and otherwise only for those with a bell.
 
 ### Notifications
 
