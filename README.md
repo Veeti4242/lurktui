@@ -137,7 +137,7 @@ Extras (`5`) is your own list of streams from YouTube, TikTok and Kick, and show
 
 The link of a YouTube video adds its channel, so the next stream is found too. Favourites and bells work here as well. Next to the list is the thumbnail of a YouTube stream, or Twitch's cover for the category of a Kick stream, which needs the Twitch login.
 
-No login or API key is needed for this: streamlink looks at each one, which takes a few seconds. This happens every two minutes while Extras is shown, and otherwise only for those with a bell.
+No login or API key is needed to see who is live: streamlink looks at each one, which takes a few seconds. This happens every two minutes while Extras is shown, and otherwise only for those with a bell.
 
 ### Notifications
 
@@ -203,7 +203,7 @@ For Opera, Chrome, Edge and Brave.
 
 On a Twitch, YouTube, TikTok or Kick page, use the toolbar button or Alt+W, or right-click the page or a link and choose "Open in mpv". The page's own video is paused once mpv plays. If the stream cannot be opened, a notification says why.
 
-"Add to my list", in the same menu and on a right-click of the toolbar button, keeps the channel: a Twitch one as a favourite, others under [Extras](#extras).
+"Add to my list", in the same menu and in some browsers also on a right-click of the toolbar button, keeps the channel: a Twitch one as a favourite, others under [Extras](#extras).
 
 The extension sees a page only when you use it there. Run `stream extension` again after updating or moving `stream.exe`, then reload the extension.
 

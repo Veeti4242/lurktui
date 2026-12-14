@@ -107,13 +107,7 @@ pub fn draw(frame: &mut Frame, app: &App, table: &mut TableState) {
     }
     frame.render_widget(line(), rule);
     frame.render_widget(detail_line(app, row), detail);
-    let searching = matches!(app.view, View::Search | View::Categories);
-    let keys = match (app.filtering, searching) {
-        (true, true) => " enter done   tab chat   esc clear",
-        (true, false) => " enter watch   tab chat   ctrl+f favourite   ctrl+b bell   esc clear",
-        _ => " enter watch  c chat  x close  b bell  Q quality  l log  / find  ? keys  q quit",
-    };
-    frame.render_widget(Line::from(keys).dark_gray(), help);
+    frame.render_widget(Line::from(main_keys(app)).dark_gray(), help);
 
     if let Some(panel) = &app.panel {
         draw_panel(frame, app, panel);
@@ -131,6 +125,24 @@ pub fn draw(frame: &mut Frame, app: &App, table: &mut TableState) {
     }
     if app.show_help {
         draw_help(frame);
+    }
+}
+
+/// The most used keys of what is shown, in at most 80 columns.
+fn main_keys(app: &App) -> &'static str {
+    match (&app.view, app.filtering) {
+        (View::Categories, true) => " enter done   ctrl+f favourite   esc clear",
+        (View::Search, true) => " enter done   tab chat   esc clear",
+        (View::Extras, true) => {
+            " enter watch   tab chat   ctrl+f favourite, or add a link   esc clear"
+        }
+        (_, true) => " enter watch   tab chat   ctrl+f favourite   ctrl+b bell   esc clear",
+        (View::Categories, _) => " enter open  f favourite  / find  r refresh  ? keys  q quit",
+        (View::Extras, _) if app.extras.is_empty() => " / add a link  ? keys  q quit",
+        (View::Extras, _) => {
+            " enter watch  c chat  x close  f star  b bell  d remove  / find  ? keys  q quit"
+        }
+        _ => " enter watch  c chat  x close  f star  b bell  Q quality  / find  ? keys  q quit",
     }
 }
 
@@ -618,6 +630,22 @@ mod tests {
         app.removing = None;
         app.extras.clear();
         check(&app, &["stream extra add"]);
+    }
+
+    #[test]
+    fn shows_the_keys_of_the_view() {
+        let mut app = sample::sample_extras();
+        for (view, key) in [
+            (View::Following, "Q quality"),
+            (View::Categories, "enter open"),
+            (View::Extras, "d remove"),
+        ] {
+            app.view = view;
+            app.filtering = false;
+            assert!(main_keys(&app).contains(key) && main_keys(&app).len() <= 80);
+            app.filtering = true;
+            assert!(main_keys(&app).contains("esc clear") && main_keys(&app).len() <= 80);
+        }
     }
 
     #[test]
