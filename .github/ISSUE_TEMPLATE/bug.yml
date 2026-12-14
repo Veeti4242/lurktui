@@ -1,0 +1,20 @@
+name: Bug
+description: Something does not work
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: streamlink's output
+      description: If a stream did not open, press l in the list and copy what it shows.
+      render: text
+  - type: input
+    attributes:
+      label: Versions
+      description: From `stream --version` and `streamlink --version`.
+    validations:
+      required: true

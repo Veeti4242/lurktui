@@ -1,4 +1,4 @@
-//! Files in `%APPDATA%\stream`: `config.toml` is written by the user only,
+//! Files in `%APPDATA%\lurktui`: `config.toml` is written by the user only,
 //! `state.json` by the program only.
 
 use std::{collections::BTreeMap, fs, path::PathBuf};
@@ -84,7 +84,8 @@ impl Playback {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
-    /// Client ID of the user's Twitch app (public, not a secret).
+    /// Client ID of the user's own Twitch app, if not the built-in one.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
     /// Twitch logins, lower case.
     pub favourites: Vec<String>,
@@ -131,11 +132,11 @@ impl State {
 fn dir() -> Result<PathBuf> {
     Ok(dirs::config_dir()
         .context("no AppData folder")?
-        .join("stream"))
+        .join("lurktui"))
 }
 
 pub fn local_dir() -> Result<PathBuf> {
     Ok(dirs::data_local_dir()
         .context("no local AppData folder")?
-        .join("stream"))
+        .join("lurktui"))
 }

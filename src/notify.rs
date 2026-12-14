@@ -12,12 +12,12 @@ pub fn live(stream: &LiveStream, clicked: &mpsc::Sender<Target>) -> Result<()> {
     use anyhow::Context;
     use tauri_winrt_notification::{Sound, Toast};
 
-    const APP_ID: &str = "stream-tui";
+    const APP_ID: &str = "lurktui";
     // Windows shows notifications only for known apps; this names ours.
     let (key, _) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
         .create_subkey(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))
         .context("cannot register for notifications")?;
-    key.set_value("DisplayName", &"stream")?;
+    key.set_value("DisplayName", &"lurktui")?;
 
     let target = Target::twitch(&stream.login)?;
     let clicked = clicked.clone();

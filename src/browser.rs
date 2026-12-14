@@ -23,7 +23,7 @@ use crate::{
 /// Follows from the `key` in the extension's manifest.
 const ORIGIN: &str = "chrome-extension://gfngojbbilhnihimnciepgklbebldjcn/";
 /// As in `background.js`.
-const HOST: &str = "stream_tui";
+const HOST: &str = "lurktui";
 const FILES: &[(&str, &[u8])] = &[
     (
         "manifest.json",

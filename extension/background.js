@@ -1,6 +1,6 @@
-// Sends the address of a page or link to `stream`, which opens it in mpv.
+// Sends the address of a page or link to lurktui, which opens it in mpv.
 
-const HOST = "stream_tui";
+const HOST = "lurktui";
 const SITES = [
   "*://*.twitch.tv/*",
   "*://*.youtube.com/*",

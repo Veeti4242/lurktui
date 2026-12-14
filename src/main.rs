@@ -35,7 +35,7 @@ use crate::{
 ///
 /// Without arguments, lists your Twitch channels.
 #[derive(Parser)]
-#[command(version, args_conflicts_with_subcommands = true)]
+#[command(name = "stream", version, args_conflicts_with_subcommands = true)]
 struct Cli {
     /// Twitch channel, @tiktokname, or a Twitch/YouTube/TikTok link
     target: Option<String>,
@@ -53,9 +53,9 @@ struct Cli {
 enum Cmd {
     /// Connect your Twitch account
     Login {
-        /// Enter a new Client ID instead of the saved one
+        /// Use a Twitch app of your own instead of the built-in one
         #[arg(long)]
-        new_app: bool,
+        own_app: bool,
     },
     /// Disconnect your Twitch account
     Logout,
@@ -80,7 +80,7 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Some(Cmd::Login { new_app }) => return twitch::login(new_app),
+        Some(Cmd::Login { own_app }) => return twitch::login(own_app),
         Some(Cmd::Logout) => return twitch::logout(),
         Some(Cmd::Extension) => return browser::install(),
         None => {}

@@ -1,9 +1,17 @@
 [package]
-name = "stream"
+name = "lurktui"
 version = "0.1.0"
 edition = "2024"
-description = "Terminal launcher for Twitch, YouTube and TikTok livestreams (streamlink + mpv)"
-publish = false
+description = "Watch Twitch, YouTube and TikTok livestreams in mpv, from a terminal list of the channels you follow"
+license = "MIT"
+repository = "https://github.com/Veeti4242/lurktui"
+keywords = ["twitch", "streamlink", "mpv", "tui", "livestream"]
+categories = ["command-line-utilities", "multimedia::video"]
+exclude = ["docs", ".github"]
+
+[[bin]]
+name = "stream"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"

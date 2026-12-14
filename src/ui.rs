@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::{Style, Stylize},
+    style::{Color, Style, Stylize},
     text::{Line, Span, Text},
     widgets::{
         Block, Borders, Cell, Clear, HighlightSpacing, Paragraph, Row as TableRow, Table,
@@ -125,7 +125,7 @@ fn line() -> Block<'static> {
 }
 
 fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
-    let mut title = vec![" stream ".magenta().bold()];
+    let mut title = vec![" lurktui ".magenta().bold()];
     let following = match app.live.len() {
         0 => "Following".to_owned(),
         live => format!("Following ({live} live)"),
@@ -140,7 +140,8 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         title.push(format!(" {key} ").dark_gray());
         let name = format!("{name} ");
         title.push(if current {
-            name.bold()
+            // Otherwise it would take the grey of the line.
+            name.fg(Color::Reset).bold()
         } else {
             name.dark_gray()
         });

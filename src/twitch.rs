@@ -17,6 +17,9 @@ use serde_json::Value;
 
 use crate::store::State;
 
+/// The Twitch app people log in to. Not a secret: it only names the app, and
+/// every user gets a token of their own. Forks should register their own app.
+const CLIENT_ID: &str = "35wrh1bp5cjqu7q491wuc8cdjz93x3";
 const SCOPE: &str = "user:read:follows";
 const TOKEN_URL: &str = "https://id.twitch.tv/oauth2/token";
 const API: &str = "https://api.twitch.tv/helix";
@@ -79,7 +82,7 @@ struct Session {
 
 impl Session {
     fn entry() -> Result<keyring::Entry> {
-        keyring::Entry::new("stream-tui", "twitch").context("cannot open the Credential Manager")
+        keyring::Entry::new("lurktui", "twitch").context("cannot open the Credential Manager")
     }
 
     fn load() -> Result<Option<Self>> {
@@ -154,7 +157,7 @@ pub struct Client {
 impl Client {
     /// Uses the saved login; fails with [`NeedLogin`] if there is none.
     pub fn open() -> Result<Self> {
-        let client_id = State::load()?.client_id.ok_or(NeedLogin)?;
+        let client_id = State::load()?.client_id.unwrap_or(CLIENT_ID.into());
         let session = Session::load()?.ok_or(NeedLogin)?;
         Ok(Self {
             agent: agent(),
@@ -331,18 +334,21 @@ impl Client {
     }
 }
 
-pub fn login(new_app: bool) -> Result<()> {
+pub fn login(own_app: bool) -> Result<()> {
     let agent = agent();
-    let client_id = match State::load()?.client_id.filter(|_| !new_app) {
-        Some(id) => id,
-        None => ask_client_id()?,
+    // `None` is the built-in app.
+    let own_id = if own_app {
+        ask_client_id()?
+    } else {
+        State::load()?.client_id
     };
+    let client_id = own_id.clone().unwrap_or(CLIENT_ID.into());
 
     let form = [("client_id", client_id.as_str()), ("scopes", SCOPE)];
     let device = match post(&agent, "https://id.twitch.tv/oauth2/device", &form)? {
         Ok(body) => body,
         Err((_, message)) if message.contains("invalid client") => {
-            bail!("Twitch does not know that Client ID (to enter another: stream login --new-app)")
+            bail!("Twitch does not know that Client ID (to enter another: stream login --own-app)")
         }
         Err((status, message)) => bail!("Twitch refused the login ({status}: {message})"),
     };
@@ -354,7 +360,7 @@ pub fn login(new_app: bool) -> Result<()> {
     let device_code = field("device_code")?;
     let user_code = field("user_code")?;
     let link = field("verification_uri")?;
-    State::update(|s| s.client_id = Some(client_id.clone()))?;
+    State::update(|s| s.client_id = own_id)?;
 
     println!("\nConfirm the code {user_code} in your browser:\n  {link}\n");
     if link.starts_with("https://www.twitch.tv/") {
@@ -416,14 +422,13 @@ pub fn logout() -> Result<()> {
         println!("Not logged in.");
         return Ok(());
     };
-    let revoked = State::load()?.client_id.is_some_and(|id| {
-        let form = [
-            ("client_id", id.as_str()),
-            ("token", session.access.as_str()),
-        ];
-        let reply = post(&agent(), "https://id.twitch.tv/oauth2/revoke", &form);
-        matches!(reply, Ok(Ok(_)))
-    });
+    let client_id = State::load()?.client_id.unwrap_or(CLIENT_ID.into());
+    let form = [
+        ("client_id", client_id.as_str()),
+        ("token", session.access.as_str()),
+    ];
+    let reply = post(&agent(), "https://id.twitch.tv/oauth2/revoke", &form);
+    let revoked = matches!(reply, Ok(Ok(_)));
     Session::entry()?
         .delete_credential()
         .context("cannot delete the Twitch login")?;
@@ -436,26 +441,30 @@ pub fn logout() -> Result<()> {
     Ok(())
 }
 
-fn ask_client_id() -> Result<String> {
+fn ask_client_id() -> Result<Option<String>> {
     if !io::stdin().is_terminal() {
         bail!("run stream login in a terminal");
     }
     println!(
-        "Twitch needs a free app registration, once:\n\
+        "To use a Twitch app of your own:\n\
          \n  1. Open https://dev.twitch.tv/console/apps/create\
          \n  2. Name: anything unique    OAuth Redirect URL: http://localhost:3000\
          \n  3. Category: Application Integration    Client Type: Public\
-         \n  4. Create it, open it again with Manage, and copy the Client ID\n"
+         \n  4. Create it, open it again with Manage, and copy the Client ID\n\
+         \nLeave it empty to go back to the built-in app.\n"
     );
     print!("Client ID: ");
     io::stdout().flush()?;
     let mut id = String::new();
     io::stdin().lock().read_line(&mut id)?;
     let id = id.trim();
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+    if id.is_empty() {
+        return Ok(None);
+    }
+    if !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
         bail!("that does not look like a Client ID (letters and digits only)");
     }
-    Ok(id.to_owned())
+    Ok(Some(id.to_owned()))
 }
 
 #[cfg(test)]

@@ -54,10 +54,11 @@ impl Launch {
         {
             args.extend(["--config".to_owned(), config]);
         }
+        args.extend(player_args()?);
         args.extend(playback_args(playback, &target.url));
         writeln!(out, "$ streamlink {}", args.join(" "))?;
 
-        let mut cmd = Command::new("streamlink");
+        let mut cmd = Command::new(streamlink_path());
         cmd.args(&args)
             // Titles can hold any character; without this Python may fail to log them.
             .env("PYTHONUTF8", "1")
@@ -73,7 +74,9 @@ impl Launch {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         let child = cmd.spawn().map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => anyhow!("streamlink was not found on PATH"),
+            std::io::ErrorKind::NotFound => anyhow!(
+                "streamlink was not found (install it: winget install Streamlink.Streamlink)"
+            ),
             _ => anyhow!(e).context("cannot start streamlink"),
         })?;
         Ok(Self {
@@ -112,6 +115,35 @@ impl Launch {
         }
         Ok(())
     }
+}
+
+/// The first of these files that exists: in a folder of `PATH`, or where the
+/// installers put it, for all users or only this one.
+fn find_program(file: &str, installed: &[&str]) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let machine = std::env::var_os("ProgramFiles").map(PathBuf::from);
+    let user = dirs::data_local_dir().map(|d| d.join("Programs"));
+    let roots = [machine, user].into_iter().flatten();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(file))
+        .chain(roots.flat_map(|root| installed.iter().map(move |i| root.join(i).join(file))))
+        .find(|program| program.is_file())
+}
+
+fn streamlink_path() -> PathBuf {
+    // A terminal or browser from before the installation has an old `PATH`.
+    find_program("streamlink.exe", &["Streamlink/bin"]).unwrap_or("streamlink".into())
+}
+
+/// Makes streamlink use mpv, unless its own config names a player.
+fn player_args() -> Result<Vec<String>> {
+    let config = streamlink_config().and_then(|path| fs::read_to_string(path).ok());
+    if config.is_some_and(|text| text.lines().any(|l| option_value(l, "player").is_some())) {
+        return Ok(Vec::new());
+    }
+    let mpv = find_program("mpv.exe", &["MPV Player", "mpv"])
+        .context("mpv was not found (install it: winget install shinchiro.mpv)")?;
+    Ok(vec!["--player".into(), mpv.to_string_lossy().into_owned()])
 }
 
 fn playback_args(playback: &Playback, url: &str) -> Vec<String> {
@@ -302,6 +334,7 @@ mod tests {
         );
         assert_eq!(option_value("# twitch-low-latency", LOW_LATENCY), None);
         assert_eq!(option_value("hls-live-edge-x=4", "hls-live-edge"), None);
+        assert_eq!(option_value("player-args=--mute", "player"), None);
     }
 
     #[test]

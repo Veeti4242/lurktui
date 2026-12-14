@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      # Works without the Visual C++ runtime installed.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ("stream $($env:TAG.Substring(1))" -ne (target/release/stream.exe --version)) {
+            throw "The tag does not match the version in Cargo.toml"
+          }
+          $zip = "lurktui-$env:TAG-windows-x64.zip"
+          Compress-Archive target/release/stream.exe, README.md, LICENSE $zip
+          gh release create $env:TAG $zip --title "lurktui $env:TAG" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw "The release was not created" }

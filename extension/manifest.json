@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "stream",
+  "name": "lurktui",
   "version": "0.1.0",
   "description": "Open Twitch, YouTube and TikTok livestreams in mpv.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsbRip/IcZZQZ4KDy+JWPlCCJZRZ9VlpjsWJxsNRWDVRjA5aT6B8o+5mbWGqGVO4SX8bJe0mczZstzVDOmVTwzXkDCXvB5VgAKsLvE5cbdUH90b8t/KwPVrjziT+7dy/Kiv/hZP7tue+wev3bZjBajKUohJFDEaugXQvD/TYUz/u+zTgN2/WpdegQ2p9I5iEZje0rWLRhLP3KSZeJ5KUertz4PVdtWG+rh7iIPBefAWFlK5YXFzt7X70hl/IDl7kiPX8+6z8O7wkpaTQMHWIbAMyr+FO3lhBNVDUcMYlGbh9SorYH3FYXVnTgMipLyGZzpotcPZSMYVoXOUya4awTZwIDAQAB",
