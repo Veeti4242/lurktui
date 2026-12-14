@@ -31,7 +31,8 @@ const HELP: &[(&str, &str)] = &[
     ("x", "close the stream"),
     ("Q", "quality, low latency and segments"),
     ("b", "bell: notify when the channel goes live"),
-    ("f", "favourite; other sites: add to or remove from extras"),
+    ("f", "favourite: keep at the top; a link: add to extras"),
+    ("d, delete", "remove from the extras"),
     ("y", "copy the link"),
     ("ctrl+enter, ctrl+o", "open in the browser"),
     ("l", "show or hide streamlink's output"),
@@ -216,7 +217,10 @@ fn draw_cover(frame: &mut Frame, app: &App, row: Option<&Row>, area: Rect) -> Re
         Constraint::Length(1),
     ])
     .areas(area);
-    if let Some(cover) = row.and_then(|row| app.cover(row)) {
+    let cover = row.and_then(|row| app.cover(row));
+    // A thumbnail is wider than high.
+    let height = cover.map_or(height, |cover| cover.rows(width).min(height));
+    if let Some(cover) = cover {
         cover.draw(Rect { height, ..place }, frame.buffer_mut());
     }
     if let Some((_, name)) = row.and_then(Row::category) {
@@ -340,7 +344,16 @@ fn table_row<'a>(app: &App, row: &Row, now: Timestamp) -> TableRow<'a> {
                     .chain([Cell::from(game.name.clone()).column_span(4)]),
             );
         }
-        Row::Extra { extra, bell, check } => {
+        Row::Extra {
+            extra,
+            favourite,
+            bell,
+            check,
+            ..
+        } => {
+            if *favourite {
+                star = "★".yellow();
+            }
             if *bell {
                 ring = "🔔".yellow();
             }
@@ -615,8 +628,9 @@ mod tests {
             let rgb = |c: &&ratatui::buffer::Cell| matches!(c.bg, ratatui::style::Color::Rgb(..));
             cells.iter().filter(rgb).count()
         };
-        assert_eq!(colours(&app, 120), 34 * 23);
-        assert_eq!(colours(&app, 88), 15 * 10);
+        // The sample is twice as wide as high.
+        assert_eq!(colours(&app, 120), 34 * 8);
+        assert_eq!(colours(&app, 88), 15 * 3);
         assert_eq!(colours(&app, 80), 0);
         app.config.covers = false;
         assert_eq!(colours(&app, 120), 0);

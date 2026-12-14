@@ -97,6 +97,8 @@ pub struct State {
     pub categories: Vec<Game>,
     /// Twitch logins to notify about when they go live.
     pub bells: Vec<String>,
+    /// Links from `extras.txt` to show first.
+    pub extra_favourites: Vec<String>,
     /// Links from `extras.txt` to notify about.
     pub extra_bells: Vec<String>,
     /// Playback settings by target label.
@@ -108,6 +110,13 @@ impl State {
     pub fn playback(&self, target: &Target, config: &Config) -> Playback {
         let own = self.channels.get(&target.label);
         own.unwrap_or(&Playback::default()).or(config)
+    }
+
+    /// For a removed link, or its star and bell would be back if it is added
+    /// again.
+    pub fn forget_extra(&mut self, url: &str) {
+        self.extra_favourites.retain(|e| e != url);
+        self.extra_bells.retain(|e| e != url);
     }
 
     pub fn load() -> Result<Self> {

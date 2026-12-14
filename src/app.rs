@@ -50,6 +50,7 @@ pub enum Action {
     ToggleCategory(Game),
     ToggleBell(String),
     AddExtra(Target),
+    ToggleExtraFavourite(Extra),
     RemoveExtra(Extra),
     ToggleExtraBell(Extra),
     SavePlayback(Target, Playback),
@@ -111,8 +112,11 @@ pub enum Row {
     Category(Game),
     Extra {
         extra: Extra,
+        favourite: bool,
         bell: bool,
         check: Option<Check>,
+        /// Its category on Twitch or its YouTube video, for the cover.
+        picture: Option<Game>,
     },
     /// The typed text itself, for something that is not in the list.
     Typed(Target),
@@ -129,7 +133,8 @@ impl Row {
         }
     }
 
-    /// Id and name of the category whose cover is shown.
+    /// Id and name of the category whose cover is shown. The id is empty while
+    /// it is not known.
     pub fn category(&self) -> Option<(&str, &str)> {
         let (id, name) = match self {
             Row::Channel { live, .. } => {
@@ -137,9 +142,13 @@ impl Row {
                 (&stream.game_id, &stream.game)
             }
             Row::Category(game) => (&game.id, &game.name),
-            Row::Extra { .. } | Row::Typed(_) => return None,
+            Row::Extra { picture, .. } => {
+                let picture = picture.as_ref()?;
+                (&picture.id, &picture.name)
+            }
+            Row::Typed(_) => return None,
         };
-        (!id.is_empty()).then_some((id, name))
+        (!id.is_empty() || !name.is_empty()).then_some((id, name))
     }
 
     fn target(&self) -> Option<Target> {
@@ -313,9 +322,9 @@ impl App {
         rows
     }
 
-    /// In the order of the file, but live ones first.
+    /// Live ones first, then favourites, or else in the order of the file.
     fn extra_rows(&self, filter: &str) -> Vec<Row> {
-        let mut rows: Vec<(bool, Row)> = Vec::new();
+        let mut rows: Vec<((bool, bool), Row)> = Vec::new();
         for extra in &self.extras {
             let url = &extra.target.url;
             let check = self.checks.get(url).map(|(check, _)| check.clone());
@@ -329,13 +338,53 @@ impl App {
             let hidden = offline && self.hide_offline && filter.is_empty();
             if found && !hidden {
                 let live = matches!(check, Some(Check::Live(_)));
-                let bell = self.saved.extra_bells.contains(url);
-                let extra = extra.clone();
-                rows.push((live, Row::Extra { extra, bell, check }));
+                let favourite = self.saved.extra_favourites.contains(url);
+                let row = Row::Extra {
+                    extra: extra.clone(),
+                    favourite,
+                    bell: self.saved.extra_bells.contains(url),
+                    picture: self.picture(extra, check.as_ref()),
+                    check,
+                };
+                rows.push(((!live, !favourite), row));
             }
         }
-        rows.sort_by_key(|(live, _)| !live);
+        rows.sort_by_key(|(order, _)| *order);
         rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    /// What to show next to a live extra: the thumbnail of a YouTube video, or
+    /// Twitch's cover of the same category, as Kick's are not open to others.
+    fn picture(&self, extra: &Extra, check: Option<&Check>) -> Option<Game> {
+        let Some(Check::Live(info)) = check else {
+            return None;
+        };
+        if let Chat::YouTube(video) = extra.live_target(check).chat {
+            return Some(Game {
+                id: format!("{}{video}", cover::YOUTUBE),
+                name: info.category.clone().unwrap_or_default(),
+            });
+        }
+        let name = info.category.clone()?;
+        let wanted = extras::twitch_category(&name);
+        let page = self.pages.get(&Query::Games(wanted.clone()));
+        let mut games = page.into_iter().flat_map(|p| &p.games);
+        let found = games.find(|g| g.name.to_lowercase() == wanted);
+        let id = found.map(|g| g.id.clone()).unwrap_or_default();
+        Some(Game { id, name })
+    }
+
+    /// The next category of an extra to look up on Twitch.
+    fn needed_category(&self) -> Option<Query> {
+        if self.view != View::Extras || self.need_login || !self.config.covers {
+            return None;
+        }
+        let rows = self.rows();
+        let mut names = rows.iter().filter_map(|row| match row.category()? {
+            ("", name) => Some(Query::Games(extras::twitch_category(name))),
+            _ => None,
+        });
+        names.find(|query| !self.pages.contains_key(query))
     }
 
     /// The extras to check now: all while they are shown, or else only those
@@ -425,7 +474,8 @@ impl App {
         if self.pending.is_some() {
             return None;
         }
-        self.needed_here().or_else(|| {
+        let category = || self.needed_category().map(|query| (query, None));
+        self.needed_here().or_else(category).or_else(|| {
             // Loaded ahead, so these views and their covers are there at once.
             let ahead = [Query::Games(String::new()), Query::Streams(None)];
             let next = ahead.into_iter().find(|q| !self.pages.contains_key(q));
@@ -679,6 +729,7 @@ impl App {
                 return self.command(c, &rows);
             }
             KeyCode::Char(_) if ctrl => {}
+            KeyCode::Delete => return self.command('d', &rows),
             KeyCode::Up => self.step(&rows, -1),
             KeyCode::Down => self.step(&rows, 1),
             KeyCode::PageUp => self.step(&rows, -10),
@@ -719,6 +770,10 @@ impl App {
                 }
                 if self.view == View::Extras {
                     self.checks.values_mut().for_each(|(_, at)| *at = None);
+                    // Categories that were not found, perhaps without a login.
+                    self.pages.retain(|query, page| {
+                        !matches!(query, Query::Games(_)) || !page.games.is_empty()
+                    });
                 }
                 self.covers.retain(|_, cover| cover.is_some());
                 return Some(Action::Refresh);
@@ -757,9 +812,12 @@ impl App {
             }
             'f' | 'b' if let Some(Row::Extra { extra, .. }) = row => {
                 self.selected = Some(extra.target.label.clone());
-                if c == 'b' {
-                    return Some(Action::ToggleExtraBell(extra.clone()));
-                }
+                return Some(match c {
+                    'f' => Action::ToggleExtraFavourite(extra.clone()),
+                    _ => Action::ToggleExtraBell(extra.clone()),
+                });
+            }
+            'd' if let Some(Row::Extra { extra, .. }) = row => {
                 self.removing = Some(extra.clone());
             }
             'f' | 'b' => {

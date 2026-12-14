@@ -103,6 +103,20 @@ impl Extra {
     }
 }
 
+/// What Twitch calls a category of another site, in lower case.
+pub fn twitch_category(name: &str) -> String {
+    let name = name.to_lowercase();
+    match name.as_str() {
+        "slots & casino" => "virtual casino".into(),
+        "pools, hot tubs & bikinis" => "pools, hot tubs, and beaches".into(),
+        // Such as "Grand Theft Auto V (GTA)".
+        _ => match name.split_once(" (") {
+            Some((start, _)) => start.to_owned(),
+            None => name,
+        },
+    }
+}
+
 /// Reads what `streamlink --json` prints.
 fn read_check(output: &[u8]) -> Result<Check> {
     #[derive(Deserialize)]
@@ -252,17 +266,17 @@ pub fn run(change: Option<Change>, as_json: bool) -> Result<()> {
             };
             let url = &extra.target.url;
             remove(url)?;
-            // Or it would be on again if the link is added later.
-            State::update(|s| s.extra_bells.retain(|b| b != url))?;
+            State::update(|s| s.forget_extra(url))?;
             print::out(&format!("removed {}\n", extra.name))
         }
         None => show(as_json),
     }
 }
 
-/// Checks all of them and prints the result, live ones first.
+/// Checks all of them and prints the result in the order of the list.
 fn show(as_json: bool) -> Result<()> {
     let extras = load()?;
+    let favourites = State::load()?.extra_favourites;
     if extras.is_empty() {
         eprintln!("no extras yet (stream extra add LINK)");
     }
@@ -276,7 +290,10 @@ fn show(as_json: bool) -> Result<()> {
             }
         });
     }
-    checked.sort_by_key(|(_, check)| !matches!(check, Check::Live(_)));
+    checked.sort_by_key(|(extra, check)| {
+        let live = matches!(check, Check::Live(_));
+        (!live, !favourites.contains(&extra.target.url))
+    });
     if as_json {
         return print::out(&print::json_lines(checked.iter().map(|(extra, check)| {
             // `null` if it could not be found out.
@@ -289,6 +306,7 @@ fn show(as_json: bool) -> Result<()> {
                 "name": extra.name,
                 "site": extra.target.site(),
                 "url": extra.target.url,
+                "favourite": favourites.contains(&extra.target.url),
                 "live": live,
                 "title": info.title,
                 "category": info.category,
@@ -373,6 +391,13 @@ pub mod tests {
         assert_eq!(nasa.live_target(Some(&live)).chat, chat);
         assert_eq!(nasa.live_target(Some(&Check::Offline)).chat, Chat::None);
         let kick = extra("kick.com/a", "");
-        assert_eq!(kick.live_target(Some(&live)).chat, Chat::None);
+        assert_eq!(kick.live_target(Some(&live)).chat, Chat::Kick("a".into()));
+    }
+
+    #[test]
+    fn finds_the_category_on_twitch() {
+        let name = twitch_category("Grand Theft Auto V (GTA)");
+        assert_eq!(name, "grand theft auto v");
+        assert_eq!(twitch_category("Just Chatting"), "just chatting");
     }
 }

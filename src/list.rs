@@ -289,9 +289,14 @@ fn act(app: &mut App, action: Action) -> Result<()> {
         Action::RemoveExtra(extra) => {
             let url = &extra.target.url;
             extras::remove(url)?;
-            app.saved = State::update(|s| s.extra_bells.retain(|b| b != url))?;
+            app.saved = State::update(|s| s.forget_extra(url))?;
             app.message = Some(format!("removed {} from the extras", extra.name));
             load_extras(app);
+        }
+        Action::ToggleExtraFavourite(extra) => {
+            app.saved = State::update(|s| {
+                toggle(&mut s.extra_favourites, &extra.target.url);
+            })?;
         }
         Action::ToggleExtraBell(extra) => {
             let mut on = false;

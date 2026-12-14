@@ -40,10 +40,13 @@ pub enum Named {
 pub fn open(target: &Target, app: &ChatApp) -> Result<Option<Child>> {
     let channel = match &target.chat {
         Chat::Twitch(channel) => channel,
-        // Chat programs are for Twitch, so YouTube always uses the browser.
+        // Chat programs are for Twitch, so the others always use the browser.
         Chat::YouTube(video) => {
             let url = format!("https://www.youtube.com/live_chat?is_popout=1&v={video}");
             return browser(&url);
+        }
+        Chat::Kick(channel) => {
+            return browser(&format!("https://kick.com/popout/{channel}/chat"));
         }
         Chat::None if target.url.starts_with("https://www.youtube.com/") => {
             bail!("YouTube chat needs the link of the video, not the channel")

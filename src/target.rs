@@ -21,6 +21,8 @@ pub enum Chat {
     Twitch(String),
     /// Video ID.
     YouTube(String),
+    /// Channel name.
+    Kick(String),
     None,
 }
 
@@ -118,7 +120,7 @@ impl Target {
         Ok(Self {
             label: format!("kick {name}"),
             url: format!("https://kick.com/{name}"),
-            chat: Chat::None,
+            chat: Chat::Kick(name),
         })
     }
 
@@ -323,6 +325,7 @@ mod tests {
             chat("youtu.be/W7pvTphFYrA"),
             Chat::YouTube("W7pvTphFYrA".into())
         );
+        assert_eq!(chat("kick.com/A"), Chat::Kick("a".into()));
         assert_eq!(chat("twitch.tv/videos/123"), Chat::None);
     }
 

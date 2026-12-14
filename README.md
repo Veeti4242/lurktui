@@ -99,7 +99,8 @@ Opening streams by name or link works without a Twitch login. Streams from the o
 | x | close the stream |
 | Q | quality, low latency and segments for this channel |
 | b | bell: notify when the channel goes live |
-| f | favourite channel or category: shown first. On a link from another site: add it to Extras, or remove it there, which asks first |
+| f | favourite channel or category: shown first. On a link from another site: add it to Extras |
+| d, Delete | remove from Extras; asks first |
 | y | copy the link |
 | Ctrl+Enter, Ctrl+O | open in the browser |
 | 1 2 3 4 5, Tab | Following, Top, Categories, Search, Extras |
@@ -134,7 +135,7 @@ Extras (`5`) is your own list of streams from YouTube, TikTok and Kick, and show
   https://kick.com/trainwreckstv
   ```
 
-The link of a YouTube video adds its channel, so the next stream is found too. Bells work here as well.
+The link of a YouTube video adds its channel, so the next stream is found too. Favourites and bells work here as well. Next to the list is the thumbnail of a YouTube stream, or Twitch's cover for the category of a Kick stream, which needs the Twitch login.
 
 No login or API key is needed for this: streamlink looks at each one, which takes a few seconds. This happens every two minutes while Extras is shown, and otherwise only for those with a bell.
 
@@ -154,7 +155,7 @@ Press `b` on a channel to get a Windows notification when it goes live. Clicking
 
 Twitch chat opens in Chatterino if it is installed (`winget install ChatterinoTeam.Chatterino`, or its 7TV version), in a window with just that channel. Otherwise it opens in the browser. You can read without logging in to Chatterino. To write, and to see badges, open Chatterino once from the Start menu and log in under Settings, Accounts. Do not log in from a chat window opened by lurktui: Chatterino forgets it when that window closes. Until you are logged in, it shows "Failed to load channel badges - OAuth token is missing", which is harmless.
 
-YouTube chat opens in the browser and needs the link of the video. From Extras it opens once the channel is live. There is no chat for TikTok and Kick.
+YouTube chat opens in the browser and needs the link of the video. From Extras it opens once the channel is live. Kick chat opens in the browser too. There is no chat for TikTok.
 
 ## For scripts and agents
 
@@ -239,7 +240,7 @@ Otherwise, [open an issue](https://github.com/Veeti4242/lurktui/issues) with the
 
 ## Privacy
 
-lurktui has no server and collects nothing. It talks to Twitch for the lists, covers and `stream chat`, and to YouTube for the channel of a video you add. streamlink talks to the sites you watch and those of your extras. Your Twitch login is kept in the Windows Credential Manager, or on Linux in a file only you can read.
+lurktui has no server and collects nothing. It talks to Twitch for the lists, covers and `stream chat`, and to YouTube for the thumbnails of your extras and the channel of a video you add. streamlink talks to the sites you watch and those of your extras. Your Twitch login is kept in the Windows Credential Manager, or on Linux in a file only you can read.
 
 <details>
 <summary>What it saves on Windows, and where</summary>

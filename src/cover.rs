@@ -1,4 +1,4 @@
-//! Category covers, drawn with coloured block characters.
+//! Category covers and YouTube thumbnails, drawn with coloured block characters.
 
 use std::{
     sync::{Arc, Mutex, mpsc},
@@ -16,6 +16,9 @@ use zune_jpeg::{
 /// Asked from Twitch, which scales to any size: about 2 pixels per drawn dot.
 const SIZE: &str = "144x192";
 
+/// Starts the ID of a YouTube video, to tell it from a Twitch category.
+pub const YOUTUBE: &str = "youtube/";
+
 /// Covers that are loaded at the same time.
 pub const PARALLEL: usize = 8;
 
@@ -28,7 +31,7 @@ pub struct Cover {
     pixels: Vec<Rgb>,
 }
 
-/// Loads covers by category id. `None` if there is no cover.
+/// Loads covers by category or video ID. `None` if there is no cover.
 pub fn start_loader() -> (
     mpsc::Sender<String>,
     mpsc::Receiver<(String, Option<Cover>)>,
@@ -64,7 +67,10 @@ pub fn start_loader() -> (
 }
 
 fn load(agent: &ureq::Agent, name: &str) -> Result<Cover> {
-    let url = format!("https://static-cdn.jtvnw.net/ttv-boxart/{name}-{SIZE}.jpg");
+    let url = match name.strip_prefix(YOUTUBE) {
+        Some(video) => format!("https://i.ytimg.com/vi/{video}/mqdefault.jpg"),
+        None => format!("https://static-cdn.jtvnw.net/ttv-boxart/{name}-{SIZE}.jpg"),
+    };
     let mut reply = agent.get(&url).call()?;
     if reply.status() != 200 {
         bail!("no cover");
@@ -95,6 +101,12 @@ impl Cover {
             height,
             pixels: pixels.to_vec(),
         })
+    }
+
+    /// The rows it takes at this width, as a cell is twice as high as wide.
+    pub fn rows(&self, columns: u16) -> u16 {
+        let rows = usize::from(columns) * self.height / (2 * self.width);
+        rows.max(1) as u16
     }
 
     /// Fills the area. Every cell shows 2x2 dots in the two colours that fit
@@ -199,6 +211,22 @@ pub mod tests {
         assert_eq!(buffer[(2, 1)].symbol(), " ");
         // Larger than the picture, and partly outside.
         sample().draw(Rect::new(0, 0, 40, 30), &mut buffer);
+    }
+
+    #[test]
+    fn keeps_its_shape() {
+        let rows = |width, height| {
+            let pixels = Vec::new();
+            let cover = Cover {
+                width,
+                height,
+                pixels,
+            };
+            cover.rows(36)
+        };
+        assert_eq!(rows(144, 192), 24);
+        assert_eq!(rows(320, 180), 10);
+        assert_eq!(rows(1000, 1), 1);
     }
 
     #[test]

@@ -435,18 +435,63 @@ fn notifies_about_extras_with_a_bell() {
 }
 
 #[test]
+fn favourite_extras_are_first() {
+    let mut app = sample_extras();
+    letter(&mut app, '5');
+    assert_eq!(keys(&app), ["youtube @NASA", "kick train"]);
+    let [nasa, train] = [app.extras[0].clone(), app.extras[1].clone()];
+    app.saved.extra_favourites.push(train.target.url.clone());
+    assert_eq!(keys(&app), ["kick train", "youtube @NASA"]);
+    app.set_check(&train, Check::Offline);
+    app.set_check(&nasa, live_check("1"));
+    assert_eq!(keys(&app), ["youtube @NASA", "kick train"], "live first");
+}
+
+#[test]
+fn finds_pictures_for_extras() {
+    let mut app = sample_extras();
+    let [nasa, train] = [app.extras[0].clone(), app.extras[1].clone()];
+    app.set_live(Vec::new(), Vec::new());
+    let live = |id: &str, category: &str| {
+        Check::Live(extras::Info {
+            id: Some(id.into()),
+            title: None,
+            category: Some(category.into()),
+        })
+    };
+    app.set_check(&nasa, live("W7pvTphFYrA", "Music"));
+    app.set_check(&train, live("1", "Chess (Board)"));
+    let chess = Query::Games("chess".into());
+    assert_ne!(app.needed(), Some((chess.clone(), None)), "not shown");
+    letter(&mut app, '5');
+    assert_eq!(app.needed(), Some((chess.clone(), None)));
+    let page = Page {
+        games: ["Chess 2", "Chess"].map(game).into(),
+        ..Page::default()
+    };
+    app.add_page(chess.clone(), false, Ok(page));
+    assert_ne!(app.needed(), Some((chess, None)), "asked twice");
+    let rows = app.rows();
+    let video = Some(("youtube/W7pvTphFYrA", "Music"));
+    assert_eq!(rows[0].category(), video);
+    assert_eq!(rows[1].category(), Some(("id-Chess", "Chess (Board)")));
+}
+
+#[test]
 fn keys_for_extras() {
     let mut app = sample_extras();
     letter(&mut app, '5');
     let nasa = app.extras[0].clone();
     let bell = Some(Action::ToggleExtraBell(nasa.clone()));
     assert_eq!(letter(&mut app, 'b'), bell);
+    let star = Some(Action::ToggleExtraFavourite(nasa.clone()));
+    assert_eq!(letter(&mut app, 'f'), star);
     for no in [KeyCode::Char('n'), KeyCode::Esc, KeyCode::Enter] {
-        assert_eq!(letter(&mut app, 'f'), None);
+        assert_eq!(press(&mut app, KeyCode::Delete), None);
         assert_eq!(press(&mut app, no), None);
         assert_eq!(app.removing, None);
     }
-    assert_eq!(letter(&mut app, 'f'), None);
+    assert_eq!(letter(&mut app, 'd'), None);
     let remove = Some(Action::RemoveExtra(nasa.clone()));
     assert_eq!(letter(&mut app, 'y'), remove);
     assert_eq!(
