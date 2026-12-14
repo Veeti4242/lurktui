@@ -14,7 +14,7 @@ Watch Twitch, YouTube and TikTok livestreams in [mpv](https://mpv.io), without k
 
 lurktui is the list and the controls. [streamlink](https://streamlink.github.io) fetches the stream and mpv plays it, so streams keep playing when you close the terminal.
 
-It runs on Windows 10 and 11. Linux and macOS are not supported yet; [help is welcome](CONTRIBUTING.md#linux-and-macos).
+It runs on Windows 10 and 11, and on [Linux](#linux), which is new and less tested. macOS is not supported yet; [help is welcome](CONTRIBUTING.md#linux-and-macos).
 
 ## Install
 
@@ -46,6 +46,24 @@ It runs on Windows 10 and 11. Linux and macOS are not supported yet; [help is we
 The program is not signed, so Windows may warn about the downloaded file the first time: choose "More info", then "Run anyway".
 
 Use a terminal with 24-bit colour, such as Windows Terminal, to see the covers.
+
+### Linux
+
+Install mpv with your package manager and a current streamlink, for example with `pipx install streamlink`; some distributions have an old one that no longer works with every site. Then build lurktui with [Rust](https://rustup.rs) and a C compiler:
+
+```bash
+cargo install --git https://github.com/Veeti4242/lurktui
+stream login
+```
+
+What is different from Windows:
+
+- Notifications need `notify-send`, from the package `libnotify-bin` or `libnotify`.
+- The Twitch login is kept in a file that only your user can read, `~/.local/share/lurktui/login.json`.
+- The other files are in `~/.config/lurktui` and `~/.local/share/lurktui`.
+- A link copied with `y` is gone when you quit the list, unless your desktop has a clipboard manager.
+- A terminal chat program needs a terminal in its command: `chat = ["foot", "chatuino", "--tab", "anonymous@{channel}"]`.
+- The browser extension does not work with browsers installed as a Flatpak or Snap.
 
 ## Use
 
@@ -190,10 +208,10 @@ Otherwise, [open an issue](https://github.com/Veeti4242/lurktui/issues) with the
 
 ## Privacy
 
-lurktui has no server and collects nothing. It talks to Twitch for the lists, covers and `stream chat`, and streamlink talks to the site you watch. Your Twitch login is kept in the Windows Credential Manager.
+lurktui has no server and collects nothing. It talks to Twitch for the lists, covers and `stream chat`, and streamlink talks to the site you watch. Your Twitch login is kept in the Windows Credential Manager, or on Linux in a file only you can read.
 
 <details>
-<summary>What it saves, and where</summary>
+<summary>What it saves on Windows, and where</summary>
 
 | What | Where |
 |---|---|

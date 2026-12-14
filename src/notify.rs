@@ -1,4 +1,4 @@
-//! Windows notifications when a channel goes live.
+//! Notifications when a channel goes live.
 
 use std::sync::mpsc;
 
@@ -34,7 +34,39 @@ pub fn live(stream: &LiveStream, clicked: &mpsc::Sender<Target>) -> Result<()> {
         .context("cannot show a notification")
 }
 
+/// `notify-send` is on most desktops, and tells when the notification is clicked.
 #[cfg(not(windows))]
-pub fn live(_: &LiveStream, _: &mpsc::Sender<Target>) -> Result<()> {
-    anyhow::bail!("notifications are only supported on Windows")
+pub fn live(stream: &LiveStream, clicked: &mpsc::Sender<Target>) -> Result<()> {
+    use std::{
+        process::{Command, Stdio},
+        thread,
+    };
+
+    use anyhow::Context;
+
+    let target = Target::twitch(&stream.login)?;
+    let clicked = clicked.clone();
+    // The text may hold markup, which strangers should not write.
+    let text = format!("{}\n{}", stream.title, stream.game)
+        .replace('&', "&amp;")
+        .replace('<', "&lt;");
+    let child = Command::new("notify-send")
+        .args(["--app-name=lurktui", "--action=default=Watch", "--"])
+        .arg(format!("{} is live", stream.name))
+        .arg(text)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("cannot run notify-send")?;
+    // It runs until the notification is clicked or gone.
+    thread::spawn(move || {
+        if child
+            .wait_with_output()
+            .is_ok_and(|o| o.stdout.starts_with(b"default"))
+        {
+            let _ = clicked.send(target);
+        }
+    });
+    Ok(())
 }

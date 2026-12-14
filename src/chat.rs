@@ -1,15 +1,15 @@
 //! Opens a stream's chat in Chatterino, the browser or a program of the
 //! user's choice.
 
-use std::{
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-};
+use std::process::{Child, Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-use crate::target::{Chat, Target};
+use crate::{
+    system,
+    target::{Chat, Target},
+};
 
 /// The `chat` setting.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -54,7 +54,8 @@ pub fn open(target: &Target, app: &ChatApp) -> Result<Option<Child>> {
             Some(child) => Ok(Some(child)),
             None if *named == Named::Auto => twitch_popout(channel),
             None => bail!(
-                "Chatterino was not found (install it: winget install ChatterinoTeam.Chatterino)"
+                "Chatterino was not found ({})",
+                system::install_hint("ChatterinoTeam.Chatterino", "Chatterino")
             ),
         },
     }
@@ -73,36 +74,20 @@ fn browser(url: &str) -> Result<Option<Child>> {
 fn chatterino(channel: &str) -> Result<Option<Child>> {
     // `--channels` leaves the user's own tabs and settings as they are.
     let args = ["--channels".to_owned(), format!("t:{channel}")];
-    for program in chatterino_paths() {
-        let mut cmd = Command::new(&program);
-        cmd.args(&args);
-        // Until Chatterino has saved a window position, `--channels` makes it
-        // ask about "windows out of bounds". This variable skips that check.
-        let layout = dirs::config_dir().map(|d| d.join("Chatterino2/Settings/window-layout.json"));
-        if layout.is_some_and(|l| !l.exists()) {
-            cmd.env("I3SOCK", "1");
-        }
-        match quiet(&mut cmd).spawn() {
-            Ok(child) => return Ok(Some(child)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e).context("cannot start Chatterino"),
-        }
+    let found = system::find_program("chatterino", &["Chatterino", "Chatterino 7TV"]);
+    let Some(program) = found else {
+        return Ok(None);
+    };
+    let mut cmd = Command::new(program);
+    cmd.args(&args);
+    // Until Chatterino has saved a window position, `--channels` makes it
+    // ask about "windows out of bounds". This variable skips that check.
+    let layout = dirs::config_dir().map(|d| d.join("Chatterino2/Settings/window-layout.json"));
+    if cfg!(windows) && layout.is_some_and(|l| !l.exists()) {
+        cmd.env("I3SOCK", "1");
     }
-    Ok(None)
-}
-
-/// Where the installers of Chatterino and its 7TV version put it, then `PATH`.
-fn chatterino_paths() -> Vec<PathBuf> {
-    let user = dirs::data_local_dir().map(|d| d.join("Programs"));
-    let machine = std::env::var_os("ProgramFiles").map(PathBuf::from);
-    let mut paths: Vec<PathBuf> = [user, machine]
-        .into_iter()
-        .flatten()
-        .flat_map(|root| ["Chatterino", "Chatterino 7TV"].map(|name| root.join(name)))
-        .map(|dir| dir.join("chatterino.exe"))
-        .collect();
-    paths.push("chatterino".into());
-    paths
+    let child = quiet(&mut cmd).spawn();
+    child.map(Some).context("cannot start Chatterino")
 }
 
 fn custom(command: &[String], channel: &str) -> Result<Child> {
@@ -119,12 +104,17 @@ fn custom(command: &[String], channel: &str) -> Result<Child> {
         const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
         cmd.creation_flags(CREATE_NEW_CONSOLE);
     }
+    // There is no way to ask for a window here, so terminal programs need
+    // theirs in the command, such as ["foot", "chatuino"].
+    #[cfg(not(windows))]
+    quiet(&mut cmd);
     cmd.spawn()
         .with_context(|| format!("cannot start the chat program '{program}'"))
 }
 
 fn quiet(cmd: &mut Command) -> &mut Command {
-    cmd.stdin(Stdio::null())
+    system::detach(cmd)
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
 }

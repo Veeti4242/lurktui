@@ -14,6 +14,7 @@ use anyhow::{Context, Result, anyhow};
 use crate::{
     player,
     store::{self, Playback},
+    system,
     target::Target,
 };
 
@@ -62,27 +63,23 @@ impl Launch {
         args.extend(playback_args(playback, &target.url));
         writeln!(out, "$ streamlink {}", args.join(" "))?;
 
-        let mut cmd = Command::new(streamlink_path());
+        let streamlink = system::find_program("streamlink", &["Streamlink/bin"]);
+        let mut cmd = Command::new(streamlink.unwrap_or("streamlink".into()));
         cmd.args(&args)
             // Titles can hold any character; without this Python may fail to log them.
             .env("PYTHONUTF8", "1")
             .stdin(Stdio::null())
             .stderr(out.try_clone()?)
             .stdout(out);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // A hidden console of its own: no window, and closing the terminal
-            // does not close the stream.
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let child = cmd.spawn().map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => anyhow!(
-                "streamlink was not found (install it: winget install Streamlink.Streamlink)"
-            ),
-            _ => anyhow!(e).context("cannot start streamlink"),
-        })?;
+        let child = system::detach(&mut cmd)
+            .spawn()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => anyhow!(
+                    "streamlink was not found ({})",
+                    system::install_hint("Streamlink.Streamlink", "streamlink")
+                ),
+                _ => anyhow!(e).context("cannot start streamlink"),
+            })?;
         Ok(Self {
             target: target.clone(),
             child,
@@ -100,44 +97,14 @@ impl Launch {
 
     /// Stops streamlink and the player.
     pub fn close(&mut self) -> Result<()> {
-        // `streamlink.exe` only starts Python, which starts the player, so
-        // the whole tree has to go.
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let id = self.child.id().to_string();
-            let _ = Command::new("taskkill")
-                .args(["/T", "/F", "/PID", &id])
-                .creation_flags(CREATE_NO_WINDOW)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+        if let Ok(None) = self.child.try_wait() {
+            system::stop_all(&self.child);
         }
         if let Ok(None) = self.child.try_wait() {
             self.child.kill().context("cannot stop streamlink")?;
         }
         Ok(())
     }
-}
-
-/// The first of these files that exists: in a folder of `PATH`, or where the
-/// installers put it, for all users or only this one.
-fn find_program(file: &str, installed: &[&str]) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let machine = std::env::var_os("ProgramFiles").map(PathBuf::from);
-    let user = dirs::data_local_dir().map(|d| d.join("Programs"));
-    let roots = [machine, user].into_iter().flatten();
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(file))
-        .chain(roots.flat_map(|root| installed.iter().map(move |i| root.join(i).join(file))))
-        .find(|program| program.is_file())
-}
-
-fn streamlink_path() -> PathBuf {
-    // A terminal or browser from before the installation has an old `PATH`.
-    find_program("streamlink.exe", &["Streamlink/bin"]).unwrap_or("streamlink".into())
 }
 
 /// Makes streamlink use mpv, unless its own config names a player, and gives
@@ -151,13 +118,19 @@ fn player_args(pipe: &str) -> Result<Vec<String>> {
     let player = match option("player") {
         Some(player) => PathBuf::from(player),
         None => {
-            let mpv = find_program("mpv.exe", &["MPV Player", "mpv"])
-                .context("mpv was not found (install it: winget install shinchiro.mpv)")?;
+            let mpv = system::find_program("mpv", &["MPV Player", "mpv"]).with_context(|| {
+                let hint = system::install_hint("shinchiro.mpv", "mpv");
+                format!("mpv was not found ({hint})")
+            })?;
             args.extend(["--player".into(), mpv.to_string_lossy().into_owned()]);
             mpv
         }
     };
-    if let Some(all) = with_pipe(&player, option("player-args").unwrap_or_default(), pipe) {
+    if let Some(all) = with_pipe(
+        &player,
+        option("player-args").unwrap_or_default(),
+        &system::pipe_argument(pipe),
+    ) {
         // One argument, as the value starts with dashes itself.
         args.push(format!("--player-args={all}"));
     }

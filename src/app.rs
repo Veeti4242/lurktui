@@ -168,6 +168,9 @@ pub struct App {
     /// Chat programs that were started, by target label.
     pub chats: Vec<(String, Child)>,
 
+    /// Opened when something is copied.
+    pub clipboard: Option<arboard::Clipboard>,
+
     /// Shown in place of the stream title until the next key press.
     pub message: Option<String>,
     pub show_log: bool,

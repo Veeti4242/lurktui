@@ -1,6 +1,6 @@
 //! Twitch login (device code flow) and the few API calls the list needs.
 //!
-//! The tokens live in the Windows Credential Manager. Refresh tokens of a
+//! `system.rs` keeps the tokens. Refresh tokens of a
 //! "public" Twitch app are single use, so every new pair is saved at once.
 
 use std::{
@@ -15,7 +15,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::store::State;
+use crate::{store::State, system};
 
 /// The Twitch app people log in to. Not a secret: it only names the app, and
 /// every user gets a token of their own. Forks should register their own app.
@@ -81,22 +81,12 @@ struct Session {
 }
 
 impl Session {
-    fn entry() -> Result<keyring::Entry> {
-        keyring::Entry::new("lurktui", "twitch").context("cannot open the Credential Manager")
-    }
-
     fn load() -> Result<Option<Self>> {
-        match Self::entry()?.get_password() {
-            Ok(text) => Ok(serde_json::from_str(&text).ok()),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(e).context("cannot read the Twitch login"),
-        }
+        Ok(system::load_login()?.and_then(|text| serde_json::from_str(&text).ok()))
     }
 
     fn save(&self) -> Result<()> {
-        Self::entry()?
-            .set_password(&serde_json::to_string(self)?)
-            .context("cannot save the Twitch login")
+        system::save_login(&serde_json::to_string(self)?)
     }
 }
 
@@ -440,9 +430,7 @@ pub fn logout() -> Result<()> {
     ];
     let reply = post(&agent(), "https://id.twitch.tv/oauth2/revoke", &form);
     let revoked = matches!(reply, Ok(Ok(_)));
-    Session::entry()?
-        .delete_credential()
-        .context("cannot delete the Twitch login")?;
+    system::delete_login()?;
     println!("Logged out.");
     if !revoked {
         println!(

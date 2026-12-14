@@ -215,9 +215,12 @@ fn act(app: &mut App, action: Action) -> Result<()> {
             app.message = Some(format!("opened {url}"));
         }
         Action::Copy(url) => {
-            arboard::Clipboard::new()
-                .and_then(|mut clipboard| clipboard.set_text(&url))
-                .context("cannot copy")?;
+            // Kept, because on Linux the text is gone with the clipboard.
+            let clipboard = match &mut app.clipboard {
+                Some(clipboard) => clipboard,
+                none => none.insert(arboard::Clipboard::new().context("cannot copy")?),
+            };
+            clipboard.set_text(&url).context("cannot copy")?;
             app.message = Some(format!("copied {url}"));
         }
         Action::ToggleFavourite(login) => {

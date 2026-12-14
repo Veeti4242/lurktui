@@ -5,8 +5,6 @@
 //! it was opened.
 
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
     thread,
     time::{Duration, Instant},
 };
@@ -17,12 +15,15 @@ use serde_json::json;
 
 use crate::{
     print::{self, columns, json_lines},
+    system,
     target::Target,
     ui::uptime,
 };
 
-const PIPES: &str = r"\\.\pipe\";
 const PREFIX: &str = "lurktui-";
+/// Linux allows about 100 characters for the whole path of a socket. Only
+/// YouTube handles in other alphabets come near this.
+const MAX_LABEL: usize = 50;
 
 #[derive(Debug, PartialEq)]
 struct Player {
@@ -34,7 +35,12 @@ struct Player {
 /// The name of the control pipe, without the folder of all pipes.
 pub fn pipe_name(label: &str, opened_ms: u128) -> String {
     // Labels have no "+", and streamlink would split the name at a space.
-    format!("{PREFIX}{opened_ms}-{}", label.replace(' ', "+"))
+    format!("{PREFIX}{opened_ms}-{}", short(label).replace(' ', "+"))
+}
+
+fn short(label: &str) -> &str {
+    let end = label.char_indices().nth(MAX_LABEL).map(|(i, _)| i);
+    &label[..end.unwrap_or(label.len())]
 }
 
 fn read_name(name: &str) -> Option<Player> {
@@ -42,15 +48,15 @@ fn read_name(name: &str) -> Option<Player> {
     Some(Player {
         label: label.replace('+', " "),
         opened_at: Timestamp::from_millisecond(opened.parse().ok()?).ok()?,
-        pipe: format!("{PIPES}{name}"),
+        pipe: system::pipe_path(name),
     })
 }
 
 /// The open players, oldest first.
 fn players() -> Result<Vec<Player>> {
-    let mut players: Vec<Player> = fs::read_dir(PIPES)
-        .context("cannot look for open players")?
-        .filter_map(|entry| read_name(entry.ok()?.file_name().to_str()?))
+    let mut players: Vec<Player> = system::pipes(PREFIX)?
+        .iter()
+        .filter_map(|name| read_name(name))
         .collect();
     players.sort_by_key(|p| p.opened_at);
     Ok(players)
@@ -60,7 +66,7 @@ fn players() -> Result<Vec<Player>> {
 /// open. Gives up quietly, because the player may not be mpv.
 pub fn wait_for(pipe: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
-    let path = format!("{PIPES}{pipe}");
+    let path = system::pipe_path(pipe);
     while Instant::now() < deadline {
         if players().is_ok_and(|all| all.iter().any(|p| p.pipe == path)) {
             return;
@@ -101,7 +107,7 @@ pub fn stop(name: Option<&str>) -> Result<()> {
     if let Some(name) = name {
         // A label such as "youtube abc" is not something `parse` accepts.
         let label = Target::parse(name).map_or(name.to_owned(), |t| t.label);
-        players.retain(|p| p.label == label);
+        players.retain(|p| p.label == short(&label));
         if players.is_empty() {
             bail!("{label} is not playing");
         }
@@ -110,11 +116,7 @@ pub fn stop(name: Option<&str>) -> Result<()> {
     }
     for player in &players {
         // streamlink ends by itself once its player is gone.
-        OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&player.pipe)
-            .and_then(|mut pipe| pipe.write_all(b"{\"command\":[\"quit\"]}\n"))
+        system::write_pipe(&player.pipe, "{\"command\":[\"quit\"]}\n")
             .with_context(|| format!("cannot close {}", player.label))?;
     }
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -148,8 +150,10 @@ mod tests {
             let player = read_name(&name).unwrap();
             assert_eq!(player.label, target.label);
             assert_eq!(player.opened_at.as_millisecond(), 1_765_000_000_123);
-            assert_eq!(player.pipe, format!(r"\\.\pipe\{name}"));
+            assert_eq!(player.pipe, system::pipe_path(&name));
         }
+        let long = "youtube @".to_owned() + &"%E3%81%82".repeat(30);
+        assert!(pipe_name(&long, 1_765_000_000_123).len() < 80);
         assert_eq!(read_name("mpv"), None);
         assert_eq!(read_name("lurktui-x-y"), None);
     }

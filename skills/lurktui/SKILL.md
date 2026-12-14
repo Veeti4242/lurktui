@@ -53,6 +53,8 @@ $out.Flush()
 $mpv.Dispose()
 ```
 
+On Linux it is a socket: `echo '{"command":["set_property","mute",true]}' | socat - PATH`.
+
 For the video or audio itself, use streamlink: `streamlink --stdout URL best`, or `--stream-url`.
 
 ## Good to know

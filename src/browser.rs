@@ -89,9 +89,32 @@ fn register(manifest: &OsStr) -> Result<()> {
     Ok(())
 }
 
+/// Each browser has a folder of its own, which is there once it has been used.
 #[cfg(not(windows))]
-fn register(_: &OsStr) -> Result<()> {
-    bail!("the extension is only supported on Windows")
+fn register(manifest: &OsStr) -> Result<()> {
+    let config = dirs::config_dir().context("no settings folder")?;
+    let mut found = false;
+    for browser in [
+        "google-chrome",
+        "chromium",
+        "BraveSoftware/Brave-Browser",
+        "microsoft-edge",
+        "opera",
+        "vivaldi",
+    ] {
+        let dir = config.join(browser);
+        if dir.is_dir() {
+            let hosts = dir.join("NativeMessagingHosts");
+            fs::create_dir_all(&hosts)?;
+            fs::copy(manifest, hosts.join(format!("{HOST}.json")))
+                .context("cannot register with the browsers")?;
+            found = true;
+        }
+    }
+    if !found {
+        bail!("no supported browser was found; start it once, then run this again");
+    }
+    Ok(())
 }
 
 /// Whether the browser started this program for the extension.
@@ -171,7 +194,22 @@ fn take_pipes() -> Result<(File, File)> {
 
 #[cfg(not(windows))]
 fn take_pipes() -> Result<(File, File)> {
-    bail!("the extension is only supported on Windows")
+    use std::{
+        io,
+        os::fd::{AsFd, AsRawFd},
+    };
+
+    // The copies are closed in programs that are started later.
+    let input = io::stdin().as_fd().try_clone_to_owned()?;
+    let output = io::stdout().as_fd().try_clone_to_owned()?;
+    let null = File::options().read(true).write(true).open("/dev/null")?;
+    for id in [libc::STDIN_FILENO, libc::STDOUT_FILENO] {
+        // SAFETY: both are open, and nothing else uses them at this point.
+        if unsafe { libc::dup2(null.as_raw_fd(), id) } < 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+    }
+    Ok((input.into(), output.into()))
 }
 
 #[cfg(test)]
