@@ -181,7 +181,12 @@ fn playback_args(playback: &Playback, url: &str) -> Vec<String> {
         .filter(|h| h.parse::<u16>().is_ok());
     let quality = match height {
         Some(height) => {
-            let above = format!(">{height}p60");
+            let mut above = format!(">{height}p60");
+            // There, this compares only with other 60 fps qualities. Elsewhere
+            // the second one would rule out the height itself at 60 fps.
+            if url.starts_with("https://www.youtube.com/") {
+                above.push_str(&format!(",>{height}p"));
+            }
             args.extend(["--stream-sorting-excludes".to_owned(), above]);
             // The second one is for streams that only have higher qualities.
             "best,worst-unfiltered"
@@ -338,6 +343,12 @@ mod tests {
         };
         assert_eq!(args("best", None, None), "URL best");
         assert_eq!(args("720p60,best", Some(false), None), "URL 720p60,best");
+        let playback = Playback {
+            quality: Some("720p".into()),
+            ..Playback::default()
+        };
+        let youtube = playback_args(&playback, "https://www.youtube.com/@x/live");
+        assert_eq!(youtube[1], ">720p60,>720p");
         assert_eq!(
             args("480p", Some(true), Some(1)),
             "--twitch-low-latency --hls-live-edge 1 \
