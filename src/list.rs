@@ -164,20 +164,30 @@ pub fn run(terminal: &mut DefaultTerminal, config: Config, saved: State) -> Resu
             app.pending = Some(query.clone());
             requests.send(Request::Page { query, after })?;
         }
-        if ui::has_room_for_cover(terminal.size()?.width)
-            && let Some(id) = app.needed_cover()
-        {
-            app.pending_cover = Some(id.clone());
-            wanted_covers.send(id)?;
+        if ui::has_room_for_cover(terminal.size()?.width) {
+            for id in app.needed_covers() {
+                app.pending_covers.insert(id.clone());
+                wanted_covers.send(id)?;
+            }
         }
         terminal.draw(|frame| ui::draw(frame, &app, &mut table))?;
 
         // A cover arrives soon after it was asked for.
-        let wait = if app.pending_cover.is_some() { 30 } else { 200 };
-        if event::poll(Duration::from_millis(wait))?
-            && let Event::Key(key) = event::read()?
-            && key.kind != KeyEventKind::Release
-        {
+        let wait = if app.pending_covers.is_empty() {
+            200
+        } else {
+            30
+        };
+        let mut wait = Duration::from_millis(wait);
+        // All keys that are waiting, so a held key does not outrun the drawing.
+        while event::poll(wait)? {
+            wait = Duration::ZERO;
+            let Event::Key(key) = event::read()? else {
+                continue;
+            };
+            if key.kind == KeyEventKind::Release {
+                continue;
+            }
             match app.on_key(key) {
                 Some(Action::Quit) => return Ok(()),
                 Some(Action::Refresh) => refresh = true,
@@ -209,6 +219,15 @@ fn act(app: &mut App, action: Action) -> Result<()> {
         Action::ToggleFavourite(login) => {
             app.saved = State::update(|s| {
                 toggle(&mut s.favourites, &login);
+            })?;
+        }
+        Action::ToggleCategory(game) => {
+            app.saved = State::update(|s| {
+                let before = s.categories.len();
+                s.categories.retain(|g| g.id != game.id);
+                if s.categories.len() == before {
+                    s.categories.push(game);
+                }
             })?;
         }
         Action::ToggleBell(login) => {

@@ -220,22 +220,85 @@ fn browses_categories() {
 fn loads_each_cover_once() {
     let mut app = sample();
     app.config.covers = true;
-    let id = "id-Chess".to_owned();
-    assert_eq!(app.needed_cover(), Some(id.clone()));
-    app.pending_cover = Some(id.clone());
+    let [chess, chatting, strike] =
+        ["id-Chess", "id-Just Chatting", "id-Counter-Strike"].map(str::to_owned);
+    let all = [chess.clone(), chatting.clone(), strike.clone()];
+    assert_eq!(app.needed_covers(), all, "from the selected one on");
     letter(&mut app, 'j');
-    assert_eq!(app.needed_cover(), None, "one at a time");
-    app.add_cover(id, None);
-    assert_eq!(app.needed_cover(), Some("id-Just Chatting".into()));
-    letter(&mut app, 'k');
-    assert_eq!(app.needed_cover(), None, "known to have no cover");
+    letter(&mut app, 'j');
+    let near = [strike.clone(), chatting.clone(), chess.clone()];
+    assert_eq!(app.needed_covers(), near);
+
+    app.pending_covers.extend(all);
+    assert!(app.needed_covers().is_empty(), "being loaded");
+    app.add_cover(chess.clone(), None);
+    assert!(app.needed_covers().is_empty(), "known to have no cover");
     letter(&mut app, 'r');
-    assert_eq!(app.needed_cover(), Some("id-Chess".into()), "tried again");
-    letter(&mut app, 'G');
-    assert_eq!(app.needed_cover(), None, "offline");
-    letter(&mut app, 'g');
+    assert_eq!(app.needed_covers(), [chess], "tried again");
     letter(&mut app, 'i');
-    assert_eq!(app.needed_cover(), None, "hidden");
+    assert!(app.needed_covers().is_empty(), "hidden");
+}
+
+#[test]
+fn loading_covers_ahead_ends() {
+    let mut app = sample();
+    let games = (0..1000).map(|n| game(&n.to_string())).collect();
+    let page = Page {
+        games,
+        ..Page::default()
+    };
+    letter(&mut app, '3');
+    app.add_page(Query::Games(String::new()), false, Ok(page));
+    let load_all = |app: &mut App| {
+        for _ in 0..1000 {
+            let needed = app.needed_covers();
+            if needed.is_empty() {
+                return;
+            }
+            app.pending_covers.extend(needed.iter().cloned());
+            needed.into_iter().for_each(|id| app.add_cover(id, None));
+        }
+        panic!("never ends");
+    };
+    load_all(&mut app);
+    assert_eq!(app.covers.len(), MAX_COVERS);
+    letter(&mut app, 'G');
+    load_all(&mut app);
+    assert!(app.covers.contains_key("id-999"));
+}
+
+#[test]
+fn loads_the_other_views_ahead() {
+    let mut app = sample();
+    assert_eq!(app.needed(), None, "Following comes first");
+    app.set_live(Vec::new(), Vec::new());
+    let games = Query::Games(String::new());
+    assert_eq!(app.needed(), Some((games.clone(), None)));
+    app.add_page(games, false, Ok(Page::default()));
+    let top = Query::Streams(None);
+    assert_eq!(app.needed(), Some((top.clone(), None)));
+    app.add_page(top, false, Ok(Page::default()));
+    assert_eq!(app.needed(), None);
+}
+
+#[test]
+fn favourite_categories_are_first() {
+    let mut app = sample();
+    letter(&mut app, '3');
+    let page = Page {
+        games: ["Chess", "Art", "Music"].map(game).into(),
+        ..Page::default()
+    };
+    app.add_page(Query::Games(String::new()), false, Ok(page));
+    letter(&mut app, 'j');
+    let toggle = Some(Action::ToggleCategory(game("Art")));
+    assert_eq!(letter(&mut app, 'f'), toggle);
+    // One that is not in the list is shown too.
+    app.saved.categories = vec![game("Art"), game("Go")];
+    assert_eq!(keys(&app), ["id-Art", "id-Go", "id-Chess", "id-Music"]);
+    assert_eq!(letter(&mut app, 'f'), toggle, "the cursor stays on it");
+    type_text(&mut app, "/go");
+    assert_eq!(keys(&app), ["id-Go"]);
 }
 
 #[test]

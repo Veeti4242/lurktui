@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     chat::{ChatApp, Named},
     target::Target,
+    twitch::Game,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -87,6 +88,8 @@ pub struct State {
     pub client_id: Option<String>,
     /// Twitch logins, lower case.
     pub favourites: Vec<String>,
+    /// Favourite categories.
+    pub categories: Vec<Game>,
     /// Twitch logins to notify about when they go live.
     pub bells: Vec<String>,
     /// Playback settings by target label.

@@ -9,7 +9,7 @@ use ratatui::{
     text::{Line, Span, Text},
     widgets::{
         Block, Borders, Cell, Clear, HighlightSpacing, Paragraph, Row as TableRow, Table,
-        TableState,
+        TableState, Wrap,
     },
 };
 
@@ -148,7 +148,10 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     let page = app.query().and_then(|q| app.pages.get(&q));
     let (loading, at) = match app.view {
         View::Following => (app.loading, app.updated),
-        _ => (app.pending.is_some(), page.map(|p| p.at)),
+        _ => {
+            let query = app.query();
+            (query.is_some() && app.pending == query, page.map(|p| p.at))
+        }
     };
     let updated = match at {
         _ if loading => " loading... ".to_owned(),
@@ -182,7 +185,8 @@ pub fn has_room_for_cover(width: u16) -> bool {
 /// place is kept if there is no cover, so the list does not jump.
 fn draw_cover(frame: &mut Frame, app: &App, row: Option<&Row>, area: Rect) -> Rect {
     let width = area.width.saturating_sub(LIST_WIDTH + 2);
-    let height = (width.min(*COVER_WIDTH.end()) * 2 / 3).min(area.height);
+    // Below it is the name of the category.
+    let height = (width.min(*COVER_WIDTH.end()) * 2 / 3).min(area.height.saturating_sub(2));
     let width = height * 3 / 2;
     if !COVER_WIDTH.contains(&width) {
         return area;
@@ -196,6 +200,16 @@ fn draw_cover(frame: &mut Frame, app: &App, row: Option<&Row>, area: Rect) -> Re
     .areas(area);
     if let Some(cover) = row.and_then(|row| app.cover(row)) {
         cover.draw(Rect { height, ..place }, frame.buffer_mut());
+    }
+    if let Some((_, name)) = row.and_then(Row::category) {
+        let y = place.y + height + 1;
+        let below = Rect {
+            y,
+            height: place.bottom() - y,
+            ..place
+        };
+        let name = Paragraph::new(name.bold()).wrap(Wrap { trim: true });
+        frame.render_widget(name.centered(), below);
     }
     list
 }
@@ -298,8 +312,12 @@ fn table_row<'a>(app: &App, row: &Row, now: Timestamp) -> TableRow<'a> {
         }
         Row::Category(game) => {
             // The name may be longer than the column for channel names.
+            let star = match app.is_favourite(game) {
+                true => Cell::from("★".yellow()),
+                false => Cell::from(""),
+            };
             return TableRow::new(
-                [Cell::from(""), Cell::from(""), Cell::from("")]
+                [Cell::from(""), star, Cell::from("")]
                     .into_iter()
                     .chain([Cell::from(game.name.clone()).column_span(4)]),
             );
@@ -521,7 +539,7 @@ mod tests {
             let rgb = |c: &&ratatui::buffer::Cell| matches!(c.bg, ratatui::style::Color::Rgb(..));
             cells.iter().filter(rgb).count()
         };
-        assert_eq!(colours(&app, 120), 36 * 24);
+        assert_eq!(colours(&app, 120), 34 * 23);
         assert_eq!(colours(&app, 88), 15 * 10);
         assert_eq!(colours(&app, 80), 0);
         app.config.covers = false;

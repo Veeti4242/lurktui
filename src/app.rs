@@ -13,7 +13,7 @@ use jiff::Timestamp;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::{
-    cover::Cover,
+    cover::{self, Cover},
     launch::{Launch, Status},
     panel::{Panel, PanelKey},
     store::{Config, Playback, State},
@@ -28,6 +28,8 @@ pub mod tests;
 const TYPING_PAUSE: Duration = Duration::from_millis(300);
 /// Age after which a page is loaded again when it is shown the next time.
 const PAGE_AGE: Duration = Duration::from_secs(120);
+/// Covers kept in memory, about 80 kB each.
+const MAX_COVERS: usize = 300;
 
 /// What the main loop has to do after a key press.
 #[derive(Debug, PartialEq)]
@@ -38,6 +40,7 @@ pub enum Action {
     Browse(String),
     Copy(String),
     ToggleFavourite(String),
+    ToggleCategory(Game),
     ToggleBell(String),
     SavePlayback(Target, Playback),
     Refresh,
@@ -109,14 +112,17 @@ impl Row {
         }
     }
 
-    /// The category whose cover is shown.
-    fn category(&self) -> Option<&str> {
-        let id = match self {
-            Row::Channel { live, .. } => &live.as_ref()?.game_id,
-            Row::Category(game) => &game.id,
+    /// Id and name of the category whose cover is shown.
+    pub fn category(&self) -> Option<(&str, &str)> {
+        let (id, name) = match self {
+            Row::Channel { live, .. } => {
+                let stream = live.as_ref()?;
+                (&stream.game_id, &stream.game)
+            }
+            Row::Category(game) => (&game.id, &game.name),
             Row::Typed(_) => return None,
         };
-        (!id.is_empty()).then_some(id)
+        (!id.is_empty()).then_some((id, name))
     }
 
     fn target(&self) -> Option<Target> {
@@ -144,7 +150,7 @@ pub struct App {
     pub pending: Option<Query>,
     /// By category id; `None` if it has no cover.
     covers: HashMap<String, Option<Cover>>,
-    pub pending_cover: Option<String>,
+    pub pending_covers: HashSet<String>,
 
     pub filter: String,
     pub filtering: bool,
@@ -195,11 +201,18 @@ impl App {
                 .map(|s| self.channel(&s.login, &s.name, Some(s)))
                 .collect(),
             View::Categories => {
-                let mut games: Vec<&Game> = page.into_iter().flat_map(|p| &p.games).collect();
+                let own = &self.saved.categories;
+                let found = page.into_iter().flat_map(|p| &p.games);
+                let mut games: Vec<&Game> = own
+                    .iter()
+                    .filter(|g| g.name.to_lowercase().contains(&filter))
+                    .chain(found.filter(|g| !self.is_favourite(g)))
+                    .collect();
                 // Twitch puts the exact match anywhere. Keeps the order otherwise.
                 games.sort_by_cached_key(|g| {
                     let name = g.name.to_lowercase();
-                    (name != filter, !name.starts_with(&filter))
+                    let exact = name == filter;
+                    (!exact, !self.is_favourite(g), !name.starts_with(&filter))
                 });
                 games.into_iter().cloned().map(Row::Category).collect()
             }
@@ -267,6 +280,10 @@ impl App {
         rows
     }
 
+    pub fn is_favourite(&self, game: &Game) -> bool {
+        self.saved.categories.iter().any(|g| g.id == game.id)
+    }
+
     fn channel(&self, login: &str, name: &str, live: Option<&LiveStream>) -> Row {
         Row::Channel {
             login: login.to_owned(),
@@ -304,6 +321,16 @@ impl App {
         if self.pending.is_some() {
             return None;
         }
+        self.needed_here().or_else(|| {
+            // Loaded ahead, so these views and their covers are there at once.
+            let ahead = [Query::Games(String::new()), Query::Streams(None)];
+            let next = ahead.into_iter().find(|q| !self.pages.contains_key(q));
+            let ready = self.updated.is_some() && !self.need_login;
+            next.filter(|_| ready).map(|query| (query, None))
+        })
+    }
+
+    fn needed_here(&self) -> Option<(Query, Option<String>)> {
         let query = self.query()?;
         match self.pages.get(&query) {
             None => {
@@ -362,23 +389,52 @@ impl App {
     }
 
     pub fn cover(&self, row: &Row) -> Option<&Cover> {
-        self.covers.get(row.category()?)?.as_ref()
+        self.covers.get(row.category()?.0)?.as_ref()
     }
 
-    /// The category whose cover has to be loaded now.
-    pub fn needed_cover(&self) -> Option<String> {
-        if !self.config.covers || self.pending_cover.is_some() {
-            return None;
+    /// The categories whose covers have to be loaded now: the selected one,
+    /// then those closest to it, then those of the other views.
+    pub fn needed_covers(&self) -> Vec<String> {
+        let free = cover::PARALLEL.saturating_sub(self.pending_covers.len());
+        if !self.config.covers || free == 0 {
+            return Vec::new();
         }
         let rows = self.rows();
-        let id = rows[self.selected_index(&rows)?].category()?;
-        (!self.covers.contains_key(id)).then(|| id.to_owned())
+        let at = self.selected_index(&rows).unwrap_or(0);
+        let mut near: Vec<(usize, &str)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| Some((i.abs_diff(at), row.category()?.0)))
+            .collect();
+        near.sort_by_key(|(distance, _)| *distance);
+
+        let page = |query| self.pages.get(&query).into_iter();
+        let games = page(Query::Games(String::new())).flat_map(|p| &p.games);
+        let top = page(Query::Streams(None)).flat_map(|p| &p.live);
+        let streams = self.live.iter().chain(top).map(|s| s.game_id.as_str());
+        let ahead = games.map(|g| g.id.as_str()).chain(streams);
+
+        // Loading ahead must not push out covers, or it would never end.
+        let room = MAX_COVERS.saturating_sub(self.covers.len() + self.pending_covers.len());
+        let mut needed: Vec<String> = Vec::new();
+        for (distance, id) in near.into_iter().chain(ahead.map(|id| (usize::MAX, id))) {
+            if needed.len() >= free {
+                break;
+            }
+            let known = id.is_empty()
+                || self.covers.contains_key(id)
+                || self.pending_covers.contains(id)
+                || needed.iter().any(|n| n == id);
+            if !known && (distance == 0 || needed.len() < room) {
+                needed.push(id.to_owned());
+            }
+        }
+        needed
     }
 
     pub fn add_cover(&mut self, id: String, cover: Option<Cover>) {
-        self.pending_cover = None;
-        // Each takes about 80 kB.
-        if self.covers.len() >= 100 {
+        self.pending_covers.remove(&id);
+        if self.covers.len() >= MAX_COVERS {
             self.covers.clear();
         }
         self.covers.insert(id, cover);
@@ -581,6 +637,10 @@ impl App {
                 let saved = self.saved.channels.get(&target.label);
                 let saved = saved.cloned().unwrap_or_default();
                 self.panel = Some(Panel::new(target, saved, &self.config));
+            }
+            'f' if let Some(Row::Category(game)) = row => {
+                self.selected = Some(game.id.clone());
+                return Some(Action::ToggleCategory(game.clone()));
             }
             'f' | 'b' => {
                 let Chat::Twitch(login) = target?.chat else {

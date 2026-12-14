@@ -1,6 +1,10 @@
 //! Category covers, drawn with coloured block characters.
 
-use std::{sync::mpsc, thread, time::Duration};
+use std::{
+    sync::{Arc, Mutex, mpsc},
+    thread,
+    time::Duration,
+};
 
 use anyhow::{Context, Result, bail};
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
@@ -12,6 +16,9 @@ use zune_jpeg::{
 /// Asked from Twitch, which scales to any size: about 2 pixels per drawn dot.
 const SIZE: &str = "144x192";
 
+/// Covers that are loaded at the same time.
+pub const PARALLEL: usize = 8;
+
 type Rgb = [u8; 3];
 
 #[derive(Debug, Clone)]
@@ -21,31 +28,38 @@ pub struct Cover {
     pixels: Vec<Rgb>,
 }
 
-/// Loads covers by category id, one at a time. `None` if there is no cover.
+/// Loads covers by category id. `None` if there is no cover.
 pub fn start_loader() -> (
     mpsc::Sender<String>,
     mpsc::Receiver<(String, Option<Cover>)>,
 ) {
     let (wanted, inbox) = mpsc::channel::<String>();
+    let inbox = Arc::new(Mutex::new(inbox));
     let (outbox, covers) = mpsc::channel();
-    thread::spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(5)))
-            // A missing cover redirects to a placeholder.
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .build()
-            .into();
-        for id in inbox {
-            // Decoration only, so a failure is not worth a message.
-            let cover = load(&agent, &id)
-                .or_else(|_| load(&agent, &format!("{id}_IGDB")))
-                .ok();
-            if outbox.send((id, cover)).is_err() {
-                return;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(5)))
+        .max_idle_connections_per_host(PARALLEL)
+        // A missing cover redirects to a placeholder.
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .build()
+        .into();
+    for _ in 0..PARALLEL {
+        let (inbox, outbox, agent) = (inbox.clone(), outbox.clone(), agent.clone());
+        thread::spawn(move || {
+            loop {
+                let next = inbox.lock().map(|inbox| inbox.recv());
+                let Ok(Ok(id)) = next else { return };
+                // Decoration only, so a failure is not worth a message.
+                let cover = load(&agent, &id)
+                    .or_else(|_| load(&agent, &format!("{id}_IGDB")))
+                    .ok();
+                if outbox.send((id, cover)).is_err() {
+                    return;
+                }
             }
-        }
-    });
+        });
+    }
     (wanted, covers)
 }
 

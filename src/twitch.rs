@@ -45,7 +45,7 @@ pub struct Follow {
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Game {
     pub id: String,
     pub name: String,

@@ -37,7 +37,7 @@ stream login
 | x | close the stream |
 | Q | quality, low latency and segments for this channel |
 | b | bell: notify when the channel goes live |
-| f | favourite: shown first |
+| f | favourite channel or category: shown first |
 | y | copy the link |
 | Ctrl+Enter, Ctrl+O | open in the browser |
 | l | show or hide streamlink's output |
