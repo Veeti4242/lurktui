@@ -103,7 +103,7 @@ Press `b` on a channel to get a Windows notification when it goes live. Clicking
 
 ### Chat
 
-Twitch chat opens in Chatterino if it is installed (`winget install ChatterinoTeam.Chatterino`, or its 7TV version), in a window with just that channel. Otherwise it opens in the browser. You can read without logging in to Chatterino; to write, log in there.
+Twitch chat opens in Chatterino if it is installed (`winget install ChatterinoTeam.Chatterino`, or its 7TV version), in a window with just that channel. Otherwise it opens in the browser. You can read without logging in to Chatterino. To write, and to see badges, log in there under Settings, Accounts; until then it shows "Failed to load channel badges - OAuth token is missing", which is harmless.
 
 YouTube chat opens in the browser and needs the link of the video. There is no chat for TikTok.
 
