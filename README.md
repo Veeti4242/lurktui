@@ -49,7 +49,7 @@ Use a terminal with 24-bit colour, such as Windows Terminal, to see the covers.
 
 ### Linux
 
-Install mpv with your package manager and a current streamlink, for example with `pipx install streamlink`; some distributions have an old one that no longer works with every site. Then build lurktui with [Rust](https://rustup.rs) and a C compiler:
+Install mpv with your package manager and a current streamlink, for example with `pipx install streamlink`; some distributions have an old one that no longer works with every site. Then build lurktui with [Rust](https://rustup.rs) and a C compiler, which is `build-essential` on Debian and Ubuntu:
 
 ```bash
 cargo install --git https://github.com/Veeti4242/lurktui
@@ -64,6 +64,12 @@ What is different from Windows:
 - A link copied with `y` is gone when you quit the list, unless your desktop has a clipboard manager.
 - A terminal chat program needs a terminal in its command: `chat = ["foot", "chatuino", "--tab", "anonymous@{channel}"]`.
 - The browser extension does not work with browsers installed as a Flatpak or Snap.
+- In WSL, these lines in `~/.config/streamlink/config` make mpv use the graphics card:
+
+  ```ini
+  player-env=GALLIUM_DRIVER=d3d12
+  player-args=--gpu-context=x11egl --opengl-swapinterval=0
+  ```
 
 ## Use
 
@@ -200,7 +206,6 @@ Everything in [streamlink's own config](https://streamlink.github.io/cli/config.
 ## If something does not work
 
 - **A stream does not open**: press `l` to see what streamlink says, including the exact command. Updating streamlink fixes most problems after a site has changed.
-- **On Linux the video closes after a moment**: mpv 0.40 does this when it finds no graphics driver, as in WSL and some virtual machines. Add the line `player-args=--vo=x11` to `~/.config/streamlink/config`.
 - **"mpv was not found"**: install it as above, or set `player` in streamlink's config to its full path.
 - **"not logged in to Twitch"**: run `stream login`. A login expires after 30 days without use.
 - **The extension cannot find the program**: run `stream extension` again.

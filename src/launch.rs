@@ -134,18 +134,28 @@ fn player_args(pipe: &str) -> Result<Vec<String>> {
         // One argument, as the value starts with dashes itself.
         args.push(format!("--player-args={all}"));
     }
+    // mpv 0.40 and 0.41 lose their standard input on Linux while they look for
+    // a graphics driver and there is none, as in virtual machines.
+    let other_way = ["player-continuous-http", "player-external-http"];
+    if cfg!(unix) && is_mpv(&player) && !other_way.iter().any(|o| option(o).is_some()) {
+        args.push("--player-fifo".into());
+    }
     Ok(args)
 }
 
 /// The user's own player arguments and the control pipe; `None` if the player
 /// is not mpv or has a control pipe already.
 fn with_pipe(player: &Path, own: &str, pipe: &str) -> Option<String> {
-    let name = player.file_stem()?.to_str()?;
-    (name.eq_ignore_ascii_case("mpv") && !own.contains("input-ipc-server")).then(|| {
+    (is_mpv(player) && !own.contains("input-ipc-server")).then(|| {
         format!("--input-ipc-server={pipe} {own}")
             .trim_end()
             .to_owned()
     })
+}
+
+fn is_mpv(player: &Path) -> bool {
+    let name = player.file_stem().unwrap_or_default();
+    name.eq_ignore_ascii_case("mpv")
 }
 
 fn playback_args(playback: &Playback, url: &str) -> Vec<String> {
