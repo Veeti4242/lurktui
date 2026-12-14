@@ -20,7 +20,7 @@ jobs:
       - run: rustup update stable
       - run: cargo test --locked
       - run: cargo build --release --locked
-      - run: Compress-Archive target/release/stream.exe, README.md, LICENSE lurktui-windows-x64.zip
+      - run: 7z a -tzip -mx=9 lurktui-windows-x64.zip ./target/release/stream.exe README.md LICENSE
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -34,11 +34,11 @@ jobs:
       - run: rustup update stable
       - run: cargo test --locked
       - run: cargo build --release --locked
-      - run: tar czf lurktui-linux-x64.tar.gz README.md LICENSE -C target/release stream
+      - run: tar cJf lurktui-linux-x64.tar.xz README.md LICENSE -C target/release stream
       - uses: actions/upload-artifact@v7
         with:
           name: linux
-          path: lurktui-linux-x64.tar.gz
+          path: lurktui-linux-x64.tar.xz
 
   publish:
     if: github.ref_type == 'tag'
@@ -56,11 +56,11 @@ jobs:
           merge-multiple: true
       - name: Publish
         run: |
-          tar xzf lurktui-linux-x64.tar.gz stream
+          tar xJf lurktui-linux-x64.tar.xz stream
           if [ "stream ${TAG#v}" != "$(./stream --version)" ]; then
             echo "The tag does not match the version in Cargo.toml"
             exit 1
           fi
           mv lurktui-windows-x64.zip "lurktui-$TAG-windows-x64.zip"
-          mv lurktui-linux-x64.tar.gz "lurktui-$TAG-linux-x64.tar.gz"
+          mv lurktui-linux-x64.tar.xz "lurktui-$TAG-linux-x64.tar.xz"
           gh release create "$TAG" "lurktui-$TAG"-* --title "lurktui $TAG" --generate-notes

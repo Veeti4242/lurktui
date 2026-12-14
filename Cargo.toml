@@ -1,6 +1,6 @@
 [package]
 name = "lurktui"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Watch Twitch, YouTube and TikTok livestreams in mpv, from a terminal list of the channels you follow"
 license = "MIT"
@@ -32,7 +32,10 @@ webpki-roots = "1"
 zune-jpeg = "0.5.15"
 
 [profile.release]
-lto = "thin"
+# As small as possible: the slowest part, drawing a cover, still takes 1 ms.
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
 strip = true
 
 [target."cfg(unix)".dependencies]

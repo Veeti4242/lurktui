@@ -50,7 +50,7 @@ Use a terminal with 24-bit colour, such as Windows Terminal, to see the covers.
 ### Linux
 
 1. Install mpv with your package manager, and a current streamlink, for example with `pipx install streamlink`. Some distributions have an old one that no longer works with every site.
-2. Download the `linux-x64.tar.gz` from the [latest release](https://github.com/Veeti4242/lurktui/releases/latest) and put `stream` in a folder that is on your `PATH`, such as `~/.local/bin`. If there is none, or for another processor, build it with [Rust](https://rustup.rs) and a C compiler (`build-essential` on Debian and Ubuntu):
+2. Download the `linux-x64.tar.xz` from the [latest release](https://github.com/Veeti4242/lurktui/releases/latest) and put `stream` in a folder that is on your `PATH`, such as `~/.local/bin`. If there is none, or for another processor, build it with [Rust](https://rustup.rs) and a C compiler (`build-essential` on Debian and Ubuntu):
 
    ```bash
    cargo install --git https://github.com/Veeti4242/lurktui
