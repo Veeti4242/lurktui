@@ -326,6 +326,8 @@ fn table_row<'a>(app: &App, row: &Row, now: Timestamp) -> TableRow<'a> {
     let mut middle = String::new();
     let (mut viewers, mut up) = (String::new(), String::new());
     let mut dim = false;
+    // Of the column that holds the viewers, or the site of an extra.
+    let mut viewers_style = Style::new();
     let name = match row {
         Row::Typed(target) => {
             mark = "+".cyan();
@@ -359,6 +361,11 @@ fn table_row<'a>(app: &App, row: &Row, now: Timestamp) -> TableRow<'a> {
             }
             viewers = extra.target.site().to_owned();
             dim = !matches!(check, Some(Check::Live(_)));
+            viewers_style = site_style(&viewers);
+            if dim {
+                // Half as bright in most terminals.
+                viewers_style = viewers_style.dim();
+            }
             middle = match check {
                 Some(Check::Live(info)) => {
                     mark = "●".red();
@@ -414,10 +421,19 @@ fn table_row<'a>(app: &App, row: &Row, now: Timestamp) -> TableRow<'a> {
         Cell::from(ring),
         Cell::from(name),
         Cell::from(middle).style(middle_style),
-        Cell::from(Text::from(viewers).right_aligned()),
+        Cell::from(Text::from(viewers).right_aligned()).style(viewers_style),
         Cell::from(Text::from(up).right_aligned()).dark_gray(),
     ]);
     if dim { cells.dark_gray() } else { cells }
+}
+
+fn site_style(site: &str) -> Style {
+    Style::new().fg(match site {
+        "youtube" => Color::LightRed,
+        "kick" => Color::LightGreen,
+        "twitch" => Color::LightMagenta,
+        _ => Color::White,
+    })
 }
 
 fn detail_line<'a>(app: &'a App, row: Option<&Row>) -> Line<'a> {
@@ -519,7 +535,7 @@ fn ago(secs: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::{Terminal, backend::TestBackend};
+    use ratatui::{Terminal, backend::TestBackend, style::Modifier};
 
     use super::*;
     use crate::{
@@ -602,6 +618,25 @@ mod tests {
         app.removing = None;
         app.extras.clear();
         check(&app, &["stream extra add"]);
+    }
+
+    #[test]
+    fn colours_the_site() {
+        let mut app = sample::sample_extras();
+        app.view = View::Extras;
+        app.set_check(&app.extras[0].clone(), Check::Offline);
+        app.set_check(&app.extras[1].clone(), Check::Live(Default::default()));
+        let mut terminal = Terminal::new(TestBackend::new(84, 24)).unwrap();
+        let draw = |f: &mut Frame| draw(f, &app, &mut TableState::default());
+        terminal.draw(draw).unwrap();
+        let buffer = terminal.backend().buffer();
+        let site = |y, letter| {
+            let mut cells = (60..84).map(|x| &buffer[(x, y)]);
+            let cell = cells.find(|c| c.symbol() == letter).unwrap();
+            (cell.fg, cell.modifier.contains(Modifier::DIM))
+        };
+        assert_eq!(site(2, "k"), (Color::LightGreen, false));
+        assert_eq!(site(3, "y"), (Color::LightRed, true));
     }
 
     #[test]
