@@ -199,6 +199,8 @@ pub struct App {
     pub show_log: bool,
     pub show_help: bool,
     pub panel: Option<Panel>,
+    /// The extra to remove once the user has said yes.
+    pub removing: Option<Extra>,
 
     /// Streams seen so far, so each one is announced once.
     seen: HashSet<(String, Timestamp)>,
@@ -651,6 +653,11 @@ impl App {
             self.show_help = false;
             return None;
         }
+        if let Some(extra) = self.removing.take() {
+            // Any other key means no.
+            let yes = matches!(key.code, KeyCode::Char('y' | 'Y'));
+            return yes.then_some(Action::RemoveExtra(extra));
+        }
         if let Some(panel) = &mut self.panel {
             match panel.on_key(key.code) {
                 PanelKey::Stay => return None,
@@ -750,10 +757,10 @@ impl App {
             }
             'f' | 'b' if let Some(Row::Extra { extra, .. }) = row => {
                 self.selected = Some(extra.target.label.clone());
-                return Some(match c {
-                    'f' => Action::RemoveExtra(extra.clone()),
-                    _ => Action::ToggleExtraBell(extra.clone()),
-                });
+                if c == 'b' {
+                    return Some(Action::ToggleExtraBell(extra.clone()));
+                }
+                self.removing = Some(extra.clone());
             }
             'f' | 'b' => {
                 let target = target?;

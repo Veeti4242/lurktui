@@ -117,6 +117,17 @@ pub fn draw(frame: &mut Frame, app: &App, table: &mut TableState) {
     if let Some(panel) = &app.panel {
         draw_panel(frame, app, panel);
     }
+    if let Some(extra) = &app.removing {
+        let question = format!("  Remove {} from the extras?  ", extra.name);
+        let keys = Line::from(vec![
+            "  y".cyan(),
+            " yes   ".into(),
+            "n".cyan(),
+            " no".into(),
+        ]);
+        let lines = vec![Line::default(), question.into(), Line::default(), keys];
+        popup(frame, " remove ".into(), lines);
+    }
     if app.show_help {
         draw_help(frame);
     }
@@ -573,6 +584,9 @@ mod tests {
         check(&app, &["Moon  ·  Science"]);
         app.set_check(&extra, Check::Failed("no network".into()));
         check(&app, &["unknown", "no network"]);
+        app.removing = Some(extra);
+        check(&app, &["Remove Space from the extras?", "y yes   n no"]);
+        app.removing = None;
         app.extras.clear();
         check(&app, &["stream extra add"]);
     }

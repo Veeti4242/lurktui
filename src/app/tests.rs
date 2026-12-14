@@ -441,8 +441,14 @@ fn keys_for_extras() {
     let nasa = app.extras[0].clone();
     let bell = Some(Action::ToggleExtraBell(nasa.clone()));
     assert_eq!(letter(&mut app, 'b'), bell);
+    for no in [KeyCode::Char('n'), KeyCode::Esc, KeyCode::Enter] {
+        assert_eq!(letter(&mut app, 'f'), None);
+        assert_eq!(press(&mut app, no), None);
+        assert_eq!(app.removing, None);
+    }
+    assert_eq!(letter(&mut app, 'f'), None);
     let remove = Some(Action::RemoveExtra(nasa.clone()));
-    assert_eq!(letter(&mut app, 'f'), remove);
+    assert_eq!(letter(&mut app, 'y'), remove);
     assert_eq!(
         press(&mut app, KeyCode::Enter),
         Some(Action::Open(nasa.target))

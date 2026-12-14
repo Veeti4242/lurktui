@@ -99,7 +99,7 @@ Opening streams by name or link works without a Twitch login. Streams from the o
 | x | close the stream |
 | Q | quality, low latency and segments for this channel |
 | b | bell: notify when the channel goes live |
-| f | favourite channel or category: shown first. On a link from another site: add it to Extras, or remove it there |
+| f | favourite channel or category: shown first. On a link from another site: add it to Extras, or remove it there, which asks first |
 | y | copy the link |
 | Ctrl+Enter, Ctrl+O | open in the browser |
 | 1 2 3 4 5, Tab | Following, Top, Categories, Search, Extras |
