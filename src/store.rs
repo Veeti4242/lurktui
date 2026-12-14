@@ -26,6 +26,8 @@ pub struct Config {
     pub chat: ChatApp,
     /// Open the chat together with every stream.
     pub open_chat: bool,
+    /// Show the category's cover next to the list.
+    pub covers: bool,
 }
 
 impl Default for Config {
@@ -37,6 +39,7 @@ impl Default for Config {
             refresh_secs: 60,
             chat: ChatApp::Named(Named::Auto),
             open_chat: false,
+            covers: true,
         }
     }
 }

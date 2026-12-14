@@ -1,5 +1,5 @@
-//! Draws the list. Only the terminal's own 16 colours are used, so it follows
-//! the terminal theme.
+//! Draws the list. Apart from the covers, only the terminal's own 16 colours
+//! are used, so it follows the terminal theme.
 
 use jiff::Timestamp;
 use ratatui::{
@@ -19,6 +19,11 @@ use crate::{
     panel::Panel,
 };
 
+/// Columns the list keeps when a cover is shown next to it.
+const LIST_WIDTH: u16 = 70;
+/// Columns of a cover. It is 3:4, and a cell is about twice as high as wide.
+const COVER_WIDTH: std::ops::RangeInclusive<u16> = 15..=36;
+
 const HELP: &[(&str, &str)] = &[
     ("enter", "watch, or open the category"),
     ("c", "chat"),
@@ -29,6 +34,7 @@ const HELP: &[(&str, &str)] = &[
     ("y", "copy the link"),
     ("ctrl+enter, ctrl+o", "open in the browser"),
     ("l", "show or hide streamlink's output"),
+    ("i", "show or hide the cover"),
     ("/", "find, or type a name or link to open"),
     ("1 2 3 4, tab", "following, top, categories, search"),
     ("esc", "clear the text, leave the category"),
@@ -63,6 +69,12 @@ pub fn draw(frame: &mut Frame, app: &App, table: &mut TableState) {
 
     let rows = app.rows();
     let selected = app.selected_index(&rows);
+    let row = selected.map(|i| &rows[i]);
+    let list = if app.config.covers {
+        draw_cover(frame, app, row, list)
+    } else {
+        list
+    };
     if rows.is_empty() {
         frame.render_widget(Paragraph::new(empty_text(app)), list);
     } else {
@@ -85,7 +97,6 @@ pub fn draw(frame: &mut Frame, app: &App, table: &mut TableState) {
         frame.render_stateful_widget(widget, list, table);
     }
 
-    let row = selected.map(|i| &rows[i]);
     if app.show_log {
         draw_log(frame, app, row, log);
     }
@@ -161,6 +172,32 @@ fn draw_prompt(frame: &mut Frame, app: &App, area: Rect) {
         let text = Line::from(vec![name.cyan().bold(), " esc back".dark_gray()]);
         frame.render_widget(text, area);
     }
+}
+
+pub fn has_room_for_cover(width: u16) -> bool {
+    width >= LIST_WIDTH + 2 + COVER_WIDTH.start()
+}
+
+/// Draws the cover on the right and returns what is left for the list. The
+/// place is kept if there is no cover, so the list does not jump.
+fn draw_cover(frame: &mut Frame, app: &App, row: Option<&Row>, area: Rect) -> Rect {
+    let width = area.width.saturating_sub(LIST_WIDTH + 2);
+    let height = (width.min(*COVER_WIDTH.end()) * 2 / 3).min(area.height);
+    let width = height * 3 / 2;
+    if !COVER_WIDTH.contains(&width) {
+        return area;
+    }
+    let [list, _, place, _] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(1),
+        Constraint::Length(width),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    if let Some(cover) = row.and_then(|row| app.cover(row)) {
+        cover.draw(Rect { height, ..place }, frame.buffer_mut());
+    }
+    list
 }
 
 fn draw_log(frame: &mut Frame, app: &App, row: Option<&Row>, area: Rect) {
@@ -473,8 +510,28 @@ mod tests {
     }
 
     #[test]
+    fn shows_the_cover_if_there_is_room() {
+        let mut app = sample::sample();
+        app.add_cover("id-Chess".into(), Some(crate::cover::tests::sample()));
+        let colours = |app: &App, width| {
+            let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
+            let draw = |f: &mut Frame| draw(f, app, &mut TableState::default());
+            terminal.draw(draw).unwrap();
+            let cells = terminal.backend().buffer().content();
+            let rgb = |c: &&ratatui::buffer::Cell| matches!(c.bg, ratatui::style::Color::Rgb(..));
+            cells.iter().filter(rgb).count()
+        };
+        assert_eq!(colours(&app, 120), 36 * 24);
+        assert_eq!(colours(&app, 88), 15 * 10);
+        assert_eq!(colours(&app, 80), 0);
+        app.config.covers = false;
+        assert_eq!(colours(&app, 120), 0);
+    }
+
+    #[test]
     fn survives_any_size() {
         let mut app = sample::sample();
+        app.add_cover("id-Chess".into(), Some(crate::cover::tests::sample()));
         app.filter = "a".into();
         app.filtering = true;
         app.show_log = true;

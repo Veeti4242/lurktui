@@ -41,6 +41,7 @@ stream login
 | y | copy the link |
 | Ctrl+Enter, Ctrl+O | open in the browser |
 | l | show or hide streamlink's output |
+| i | show or hide the cover |
 | 1 2 3 4, Tab | Following, Top, Categories, Search |
 | / | filter or search; in Following also opens any name or link typed |
 | Esc | clear the text, leave the category |
@@ -52,6 +53,8 @@ stream login
 While typing, Tab opens the chat, and Ctrl with b, f, l, x or y does the same as the letter.
 
 Marks: `●` live, `○` offline, `…` opening, `▶` playing, `★` favourite, `🔔` bell.
+
+The cover of the selected category or stream is drawn with coloured block characters if the terminal is at least 87 columns wide. It needs a terminal with 24-bit colour, such as Windows Terminal.
 
 ## Notifications
 
@@ -92,6 +95,7 @@ quality = "best"      # "720p" for at most 720p, or any streamlink quality
 refresh_secs = 60     # how often the list updates, at least 15
 chat = "auto"         # or "chatterino", "browser", or a command (see below)
 open_chat = false     # true: open the chat with every stream
+covers = true         # false: no category covers
 ```
 
 `chat` can also be another Twitch chat program, with `{channel}` for the channel name:
@@ -112,6 +116,7 @@ Player options stay in streamlink's own config.
 | `src/twitch.rs` | Twitch login and API |
 | `src/app.rs`, `src/panel.rs` | the list and its settings popup: state and keys |
 | `src/ui.rs` | drawing |
+| `src/cover.rs` | loads category covers and draws them as characters |
 | `src/list.rs` | the loop that loads data and carries out the actions |
 | `src/notify.rs` | Windows notifications |
 | `src/store.rs` | settings and favourites |

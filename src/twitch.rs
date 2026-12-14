@@ -27,6 +27,8 @@ pub struct LiveStream {
     pub login: String,
     #[serde(rename = "user_name")]
     pub name: String,
+    /// Empty if the streamer has not set a category.
+    pub game_id: String,
     #[serde(rename = "game_name")]
     pub game: String,
     pub title: String,

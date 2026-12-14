@@ -1,5 +1,6 @@
 mod app;
 mod chat;
+mod cover;
 mod launch;
 mod list;
 mod notify;

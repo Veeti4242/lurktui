@@ -13,6 +13,7 @@ use jiff::Timestamp;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::{
+    cover::Cover,
     launch::{Launch, Status},
     panel::{Panel, PanelKey},
     store::{Config, Playback, State},
@@ -108,6 +109,16 @@ impl Row {
         }
     }
 
+    /// The category whose cover is shown.
+    fn category(&self) -> Option<&str> {
+        let id = match self {
+            Row::Channel { live, .. } => &live.as_ref()?.game_id,
+            Row::Category(game) => &game.id,
+            Row::Typed(_) => return None,
+        };
+        (!id.is_empty()).then_some(id)
+    }
+
     fn target(&self) -> Option<Target> {
         match self {
             Row::Channel { login, .. } => Target::twitch(login).ok(),
@@ -131,6 +142,9 @@ pub struct App {
     pub need_login: bool,
     pub pages: HashMap<Query, Page>,
     pub pending: Option<Query>,
+    /// By category id; `None` if it has no cover.
+    covers: HashMap<String, Option<Cover>>,
+    pub pending_cover: Option<String>,
 
     pub filter: String,
     pub filtering: bool,
@@ -347,6 +361,29 @@ impl App {
         }
     }
 
+    pub fn cover(&self, row: &Row) -> Option<&Cover> {
+        self.covers.get(row.category()?)?.as_ref()
+    }
+
+    /// The category whose cover has to be loaded now.
+    pub fn needed_cover(&self) -> Option<String> {
+        if !self.config.covers || self.pending_cover.is_some() {
+            return None;
+        }
+        let rows = self.rows();
+        let id = rows[self.selected_index(&rows)?].category()?;
+        (!self.covers.contains_key(id)).then(|| id.to_owned())
+    }
+
+    pub fn add_cover(&mut self, id: String, cover: Option<Cover>) {
+        self.pending_cover = None;
+        // Each takes about 80 kB.
+        if self.covers.len() >= 100 {
+            self.covers.clear();
+        }
+        self.covers.insert(id, cover);
+    }
+
     /// Channels to ask about besides the followed ones.
     pub fn extra_channels(&self) -> Vec<String> {
         let mut extra = self.saved.favourites.clone();
@@ -515,6 +552,7 @@ impl App {
                 if let Some(query) = self.query() {
                     self.pages.remove(&query);
                 }
+                self.covers.retain(|_, cover| cover.is_some());
                 return Some(Action::Refresh);
             }
             '1' => self.show(View::Following),
@@ -528,6 +566,7 @@ impl App {
             'G' => self.step(rows, isize::MAX),
             'o' => self.hide_offline = !self.hide_offline,
             'l' => self.show_log = !self.show_log,
+            'i' => self.config.covers = !self.config.covers,
             '?' => self.show_help = true,
             'c' => return target.map(Action::Chat),
             'y' => return target.map(|t| Action::Copy(t.url)),

@@ -4,6 +4,7 @@ pub fn stream(name: &str, game: &str, viewers: u64, hours: i64) -> LiveStream {
     LiveStream {
         login: name.to_lowercase(),
         name: name.into(),
+        game_id: format!("id-{game}"),
         game: game.into(),
         title: format!("{name} plays {game}"),
         viewers,
@@ -213,6 +214,28 @@ fn browses_categories() {
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.view, View::Categories);
     assert_eq!(app.selected_index(&app.rows()), Some(1));
+}
+
+#[test]
+fn loads_each_cover_once() {
+    let mut app = sample();
+    app.config.covers = true;
+    let id = "id-Chess".to_owned();
+    assert_eq!(app.needed_cover(), Some(id.clone()));
+    app.pending_cover = Some(id.clone());
+    letter(&mut app, 'j');
+    assert_eq!(app.needed_cover(), None, "one at a time");
+    app.add_cover(id, None);
+    assert_eq!(app.needed_cover(), Some("id-Just Chatting".into()));
+    letter(&mut app, 'k');
+    assert_eq!(app.needed_cover(), None, "known to have no cover");
+    letter(&mut app, 'r');
+    assert_eq!(app.needed_cover(), Some("id-Chess".into()), "tried again");
+    letter(&mut app, 'G');
+    assert_eq!(app.needed_cover(), None, "offline");
+    letter(&mut app, 'g');
+    letter(&mut app, 'i');
+    assert_eq!(app.needed_cover(), None, "hidden");
 }
 
 #[test]

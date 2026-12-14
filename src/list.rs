@@ -15,7 +15,7 @@ use ratatui::{
 
 use crate::{
     app::{Action, App, Page, Query},
-    chat,
+    chat, cover,
     launch::Launch,
     notify,
     store::{Config, Playback, State},
@@ -102,6 +102,7 @@ pub fn run(terminal: &mut DefaultTerminal, config: Config, saved: State) -> Resu
     let mut app = App::new(config, saved);
     let mut table = TableState::default();
     let (requests, updates) = start_worker();
+    let (wanted_covers, covers) = cover::start_loader();
     let (clicked, clicks) = mpsc::channel();
     let mut have_follows = false;
     let mut asked: Option<Instant> = None;
@@ -137,6 +138,9 @@ pub fn run(terminal: &mut DefaultTerminal, config: Config, saved: State) -> Resu
                 } => app.add_page(query, more, result),
             }
         }
+        while let Ok((id, cover)) = covers.try_recv() {
+            app.add_cover(id, cover);
+        }
         while let Ok(target) = clicks.try_recv() {
             open(&mut app, &target);
         }
@@ -160,9 +164,17 @@ pub fn run(terminal: &mut DefaultTerminal, config: Config, saved: State) -> Resu
             app.pending = Some(query.clone());
             requests.send(Request::Page { query, after })?;
         }
+        if ui::has_room_for_cover(terminal.size()?.width)
+            && let Some(id) = app.needed_cover()
+        {
+            app.pending_cover = Some(id.clone());
+            wanted_covers.send(id)?;
+        }
         terminal.draw(|frame| ui::draw(frame, &app, &mut table))?;
 
-        if event::poll(Duration::from_millis(200))?
+        // A cover arrives soon after it was asked for.
+        let wait = if app.pending_cover.is_some() { 30 } else { 200 };
+        if event::poll(Duration::from_millis(wait))?
             && let Event::Key(key) = event::read()?
             && key.kind != KeyEventKind::Release
         {
