@@ -25,7 +25,7 @@ It runs on Windows 10 and 11, and on [Linux](#linux), which is new and less test
    winget install shinchiro.mpv
    ```
 
-2. Download the zip from the [latest release](https://github.com/Veeti4242/lurktui/releases/latest) and put `stream.exe` in a folder that is on your `PATH`.
+2. Download the Windows zip from the [latest release](https://github.com/Veeti4242/lurktui/releases/latest) and put `stream.exe` in a folder that is on your `PATH`.
 
    Or, with [Rust](https://rustup.rs) installed, build it yourself:
 
@@ -49,12 +49,14 @@ Use a terminal with 24-bit colour, such as Windows Terminal, to see the covers.
 
 ### Linux
 
-Install mpv with your package manager and a current streamlink, for example with `pipx install streamlink`; some distributions have an old one that no longer works with every site. Then build lurktui with [Rust](https://rustup.rs) and a C compiler, which is `build-essential` on Debian and Ubuntu:
+1. Install mpv with your package manager, and a current streamlink, for example with `pipx install streamlink`. Some distributions have an old one that no longer works with every site.
+2. Download the `linux-x64.tar.gz` from the [latest release](https://github.com/Veeti4242/lurktui/releases/latest) and put `stream` in a folder that is on your `PATH`, such as `~/.local/bin`. If there is none, or for another processor, build it with [Rust](https://rustup.rs) and a C compiler (`build-essential` on Debian and Ubuntu):
 
-```bash
-cargo install --git https://github.com/Veeti4242/lurktui
-stream login
-```
+   ```bash
+   cargo install --git https://github.com/Veeti4242/lurktui
+   ```
+
+3. Run `stream login`, then `stream`.
 
 What is different from Windows:
 

@@ -62,4 +62,4 @@ Change these if you publish a fork:
 
 ## Release
 
-Set the version in `Cargo.toml` and `extension/manifest.json`, commit, and push a tag such as `v0.2.0`. GitHub then builds the zip and publishes the release.
+Set the version in `Cargo.toml` and `extension/manifest.json`, commit, and push a tag such as `v0.2.0`. GitHub then builds the Windows and Linux files and publishes the release.
