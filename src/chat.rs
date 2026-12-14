@@ -74,7 +74,9 @@ fn browser(url: &str) -> Result<Option<Child>> {
 fn chatterino(channel: &str) -> Result<Option<Child>> {
     // `--channels` leaves the user's own tabs and settings as they are.
     let args = ["--channels".to_owned(), format!("t:{channel}")];
-    let found = system::find_program("chatterino", &["Chatterino", "Chatterino 7TV"]);
+    let found = system::find_program("chatterino", &["Chatterino", "Chatterino 7TV"])
+        // As a Flatpak, the usual way to get it on Linux.
+        .or_else(|| system::find_program("com.chatterino.chatterino", &[]));
     let Some(program) = found else {
         return Ok(None);
     };

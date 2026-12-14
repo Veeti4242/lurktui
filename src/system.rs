@@ -133,10 +133,16 @@ mod imp {
     use crate::store;
 
     /// Programs started by a browser may have a `PATH` without the folder that
-    /// pip and pipx install to.
+    /// pip and pipx install to, and Flatpak's are never in it.
     pub fn find_program(name: &str, _installed: &[&str]) -> Option<PathBuf> {
-        let home = dirs::home_dir().map(|d| d.join(".local/bin"));
-        find(name, home.into_iter().chain(["/usr/local/bin".into()]))
+        let home = dirs::home_dir().unwrap_or_default();
+        let dirs = [
+            home.join(".local/bin"),
+            "/usr/local/bin".into(),
+            home.join(".local/share/flatpak/exports/bin"),
+            "/var/lib/flatpak/exports/bin".into(),
+        ];
+        find(name, dirs)
     }
 
     /// Lets a program go on when the terminal is closed, and keeps its hands
