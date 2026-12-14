@@ -12,6 +12,7 @@ use std::{
 use anyhow::{Context, Result, anyhow};
 
 use crate::{
+    player,
     store::{self, Playback},
     target::Target,
 };
@@ -32,6 +33,8 @@ pub struct Launch {
     pub target: Target,
     child: Child,
     pub log: PathBuf,
+    /// Name of the player's control pipe.
+    pub pipe: String,
 }
 
 impl Launch {
@@ -54,7 +57,8 @@ impl Launch {
         {
             args.extend(["--config".to_owned(), config]);
         }
-        args.extend(player_args()?);
+        let pipe = player::pipe_name(&target.label, stamp);
+        args.extend(player_args(&pipe)?);
         args.extend(playback_args(playback, &target.url));
         writeln!(out, "$ streamlink {}", args.join(" "))?;
 
@@ -83,6 +87,7 @@ impl Launch {
             target: target.clone(),
             child,
             log,
+            pipe,
         })
     }
 
@@ -135,15 +140,39 @@ fn streamlink_path() -> PathBuf {
     find_program("streamlink.exe", &["Streamlink/bin"]).unwrap_or("streamlink".into())
 }
 
-/// Makes streamlink use mpv, unless its own config names a player.
-fn player_args() -> Result<Vec<String>> {
+/// Makes streamlink use mpv, unless its own config names a player, and gives
+/// mpv its control pipe.
+fn player_args(pipe: &str) -> Result<Vec<String>> {
     let config = streamlink_config().and_then(|path| fs::read_to_string(path).ok());
-    if config.is_some_and(|text| text.lines().any(|l| option_value(l, "player").is_some())) {
-        return Ok(Vec::new());
+    let config = config.unwrap_or_default();
+    // streamlink uses the last one too.
+    let option = |name: &str| config.lines().rev().find_map(|l| option_value(l, name));
+    let mut args = Vec::new();
+    let player = match option("player") {
+        Some(player) => PathBuf::from(player),
+        None => {
+            let mpv = find_program("mpv.exe", &["MPV Player", "mpv"])
+                .context("mpv was not found (install it: winget install shinchiro.mpv)")?;
+            args.extend(["--player".into(), mpv.to_string_lossy().into_owned()]);
+            mpv
+        }
+    };
+    if let Some(all) = with_pipe(&player, option("player-args").unwrap_or_default(), pipe) {
+        // One argument, as the value starts with dashes itself.
+        args.push(format!("--player-args={all}"));
     }
-    let mpv = find_program("mpv.exe", &["MPV Player", "mpv"])
-        .context("mpv was not found (install it: winget install shinchiro.mpv)")?;
-    Ok(vec!["--player".into(), mpv.to_string_lossy().into_owned()])
+    Ok(args)
+}
+
+/// The user's own player arguments and the control pipe; `None` if the player
+/// is not mpv or has a control pipe already.
+fn with_pipe(player: &Path, own: &str, pipe: &str) -> Option<String> {
+    let name = player.file_stem()?.to_str()?;
+    (name.eq_ignore_ascii_case("mpv") && !own.contains("input-ipc-server")).then(|| {
+        format!("--input-ipc-server={pipe} {own}")
+            .trim_end()
+            .to_owned()
+    })
 }
 
 fn playback_args(playback: &Playback, url: &str) -> Vec<String> {
@@ -323,6 +352,17 @@ mod tests {
             "--twitch-low-latency --hls-live-edge 1 \
              --stream-sorting-excludes >480p60 URL best,worst-unfiltered"
         );
+    }
+
+    #[test]
+    fn adds_the_control_pipe() {
+        let args = |player: &str, own: &str| with_pipe(Path::new(player), own, "PIPE");
+        let all = "--input-ipc-server=PIPE --mute --x={playerinput}";
+        let own = "--mute --x={playerinput}";
+        assert_eq!(args("C:/My Programs/MPV.exe", own).unwrap(), all);
+        assert_eq!(args("mpv", "").unwrap(), "--input-ipc-server=PIPE");
+        assert_eq!(args("mpv", "--input-ipc-server=mine"), None);
+        assert_eq!(args("C:/vlc.exe", ""), None);
     }
 
     #[test]

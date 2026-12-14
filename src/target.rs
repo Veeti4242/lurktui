@@ -75,6 +75,14 @@ impl Target {
         })
     }
 
+    /// The channel of a name or link that has to be a Twitch channel.
+    pub fn twitch_login(input: &str) -> Result<String> {
+        match Self::parse(input)?.chat {
+            Chat::Twitch(login) => Ok(login),
+            _ => bail!("'{input}' is not a Twitch channel, and this works only for those"),
+        }
+    }
+
     fn tiktok(name: &str) -> Result<Self> {
         let ok = (1..=64).contains(&name.len())
             && name
@@ -255,6 +263,14 @@ mod tests {
             Chat::YouTube("W7pvTphFYrA".into())
         );
         assert_eq!(chat("twitch.tv/videos/123"), Chat::None);
+    }
+
+    #[test]
+    fn twitch_logins() {
+        let login = |s: &str| Target::twitch_login(s).ok();
+        assert_eq!(login("twitch.tv/XQC").as_deref(), Some("xqc"));
+        assert_eq!(login("@someone"), None);
+        assert_eq!(login("twitch.tv/videos/123"), None);
     }
 
     #[test]

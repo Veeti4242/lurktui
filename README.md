@@ -10,6 +10,7 @@ Watch Twitch, YouTube and TikTok livestreams in [mpv](https://mpv.io), without k
 - **Quality and delay** remembered per channel
 - **Chat** in [Chatterino](https://chatterino.com), the browser or another program
 - **A browser extension** that opens the page or link you are on in mpv
+- **Commands for scripts and AI agents** to find, open, follow and close streams
 
 lurktui is the list and the controls. [streamlink](https://streamlink.github.io) fetches the stream and mpv plays it, so streams keep playing when you close the terminal.
 
@@ -55,9 +56,10 @@ stream @name            open a TikTok live
 stream <link>           open a Twitch, YouTube or TikTok link
 stream xqc -q 720p      at most 720p, this time only
 stream xqc --chat       open the chat too
-stream live             print who is live, for scripts (see below)
 stream logout           disconnect your Twitch account
 ```
+
+A channel that is named like a command, such as `top`, can be opened by its link.
 
 Opening streams by name or link works without a Twitch login. The list is for Twitch; YouTube and TikTok streams are opened by name, link or the browser extension.
 
@@ -108,20 +110,41 @@ Twitch chat opens in Chatterino if it is installed (`winget install ChatterinoTe
 
 YouTube chat opens in the browser and needs the link of the video. There is no chat for TikTok.
 
-### Scripts
+## For scripts and agents
 
-`stream live` prints your live channels, most viewers first, with category, viewers and uptime. `stream live --json` adds the title, link and start time, with exact viewer numbers. In PowerShell:
+Most of what the list does can also be done with a command. These print short lines, never ask a question, and say what went wrong with their exit code, so a script or an AI agent can use them without reading the screen.
 
-```powershell
-# Only one category
-stream live | Select-String "Path of Exile"
-
-# Open the most watched stream of a category
-$live = stream live --json | Out-String | ConvertFrom-Json
-stream ($live | Where-Object category -eq "Path of Exile 2" | Select-Object -First 1).channel
+```text
+stream live             who of your channels is live
+stream top              the most watched streams on Twitch
+stream search quin      find channels by name
+stream status           what is playing, and mpv's control pipe
+stream stop quin69      close a stream, or all without a name
+stream watch            a line when a channel goes live, changes category or ends
+stream chat quin69      a Twitch channel's chat as text
+stream fav add quin69   change the favourites (or `bell`, for notifications)
 ```
 
-`stream NAME` returns once the stream plays, and fails with a message if it cannot be opened.
+They work together, and with other programs:
+
+```powershell
+# Open the most watched stream of a category
+stream (stream top -c "Path of Exile 2" -n 1 -f channel)
+
+# Open a channel as soon as it plays something
+stream watch quin69 -c "path of exile" -n 1; if ($?) { stream quin69 }
+
+# Give the chat to a program of your own, one JSON object per line
+stream chat quin69 --json | python my_script.py
+```
+
+`-c` picks a category, `-n` limits the number, `-f` picks the fields, and `--json` is for programs. `stream --help` and `stream live --help` list the rest.
+
+lurktui stays out of the rest on purpose. mpv's control pipe does volume, pause and [everything else a player can](https://mpv.io/manual/stable/#json-ipc), and `streamlink --stdout` gives the video and audio. With those, the events and the chat, you can build things like summaries or highlights without changing lurktui.
+
+For AI agents, [SKILL.md](skills/lurktui/SKILL.md) is a one-page guide. Copy the folder `skills/lurktui` to where your agent looks for skills, such as `~/.claude/skills`.
+
+`status` and `stop` know the streams opened by lurktui in mpv, whether from the list, a command or the browser extension.
 
 ## Browser extension
 
@@ -167,7 +190,7 @@ Otherwise, [open an issue](https://github.com/Veeti4242/lurktui/issues) with the
 
 ## Privacy
 
-lurktui has no server and collects nothing. It talks to Twitch for the lists and covers, and streamlink talks to the site you watch. Your Twitch login is kept in the Windows Credential Manager.
+lurktui has no server and collects nothing. It talks to Twitch for the lists, covers and `stream chat`, and streamlink talks to the site you watch. Your Twitch login is kept in the Windows Credential Manager.
 
 <details>
 <summary>What it saves, and where</summary>

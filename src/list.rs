@@ -153,6 +153,10 @@ pub fn run(terminal: &mut DefaultTerminal, config: Config, saved: State) -> Resu
         let due = refresh || asked.is_none_or(|at| at.elapsed() >= refresh_every);
         if due && !app.loading {
             app.loading = true;
+            // `stream fav` and `stream bell` may have changed it.
+            if let Ok(saved) = State::load() {
+                app.saved = saved;
+            }
             requests.send(Request::Following {
                 extra: app.extra_channels(),
                 follows: refresh || !have_follows,

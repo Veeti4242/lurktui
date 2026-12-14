@@ -183,6 +183,17 @@ impl Client {
         Ok(live)
     }
 
+    /// The live ones of these channels.
+    pub fn live_of(&mut self, logins: &[String]) -> Result<Vec<LiveStream>> {
+        let mut live = Vec::new();
+        // Twitch takes at most 100 at once.
+        for some in logins.chunks(100) {
+            let query: Vec<_> = some.iter().map(|l| ("user_login", l.as_str())).collect();
+            live.append(&mut self.page("streams", &query, None)?.0);
+        }
+        Ok(live)
+    }
+
     pub fn follows(&mut self) -> Result<Vec<Follow>> {
         let id = self.session.user_id.clone();
         self.all("channels/followed", &[("user_id", &id)])

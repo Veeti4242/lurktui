@@ -1,0 +1,156 @@
+//! Finds, shows and closes the open players.
+//!
+//! mpv gets a control pipe named after the stream. The pipe exists as long as
+//! mpv runs, so nothing has to be saved to know what is playing, whichever way
+//! it was opened.
+
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    thread,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, bail};
+use jiff::Timestamp;
+use serde_json::json;
+
+use crate::{
+    print::{self, columns, json_lines},
+    target::Target,
+    ui::uptime,
+};
+
+const PIPES: &str = r"\\.\pipe\";
+const PREFIX: &str = "lurktui-";
+
+#[derive(Debug, PartialEq)]
+struct Player {
+    label: String,
+    opened_at: Timestamp,
+    pipe: String,
+}
+
+/// The name of the control pipe, without the folder of all pipes.
+pub fn pipe_name(label: &str, opened_ms: u128) -> String {
+    // Labels have no "+", and streamlink would split the name at a space.
+    format!("{PREFIX}{opened_ms}-{}", label.replace(' ', "+"))
+}
+
+fn read_name(name: &str) -> Option<Player> {
+    let (opened, label) = name.strip_prefix(PREFIX)?.split_once('-')?;
+    Some(Player {
+        label: label.replace('+', " "),
+        opened_at: Timestamp::from_millisecond(opened.parse().ok()?).ok()?,
+        pipe: format!("{PIPES}{name}"),
+    })
+}
+
+/// The open players, oldest first.
+fn players() -> Result<Vec<Player>> {
+    let mut players: Vec<Player> = fs::read_dir(PIPES)
+        .context("cannot look for open players")?
+        .filter_map(|entry| read_name(entry.ok()?.file_name().to_str()?))
+        .collect();
+    players.sort_by_key(|p| p.opened_at);
+    Ok(players)
+}
+
+/// Waits until the player of this pipe can be found, as it takes a moment to
+/// open. Gives up quietly, because the player may not be mpv.
+pub fn wait_for(pipe: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let path = format!("{PIPES}{pipe}");
+    while Instant::now() < deadline {
+        if players().is_ok_and(|all| all.iter().any(|p| p.pipe == path)) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// `stream status`
+pub fn status(as_json: bool) -> Result<()> {
+    let players = players()?;
+    if as_json {
+        return print::out(&json_lines(players.iter().map(|p| {
+            json!({
+                "channel": p.label,
+                "opened_at": p.opened_at,
+                "mpv": p.pipe,
+            })
+        })));
+    }
+    if players.is_empty() {
+        eprintln!("nothing is playing");
+    }
+    let now = Timestamp::now().as_second();
+    let rows = players
+        .iter()
+        .map(|p| {
+            let open = uptime((now - p.opened_at.as_second()).max(0));
+            vec![p.label.clone(), open, p.pipe.clone()]
+        })
+        .collect::<Vec<_>>();
+    print::out(&columns(&rows, &[1]))
+}
+
+/// `stream stop`: closes the players of one stream, or all if there is no name.
+pub fn stop(name: Option<&str>) -> Result<()> {
+    let mut players = players()?;
+    if let Some(name) = name {
+        // A label such as "youtube abc" is not something `parse` accepts.
+        let label = Target::parse(name).map_or(name.to_owned(), |t| t.label);
+        players.retain(|p| p.label == label);
+        if players.is_empty() {
+            bail!("{label} is not playing");
+        }
+    } else if players.is_empty() {
+        eprintln!("nothing is playing");
+    }
+    for player in &players {
+        // streamlink ends by itself once its player is gone.
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&player.pipe)
+            .and_then(|mut pipe| pipe.write_all(b"{\"command\":[\"quit\"]}\n"))
+            .with_context(|| format!("cannot close {}", player.label))?;
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while self::players()?.iter().any(|p| players.contains(p)) {
+        if Instant::now() > deadline {
+            bail!("the player does not close");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    for player in &players {
+        print::out(&format!("stopped {}\n", player.label))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipe_names_hold_the_label() {
+        for input in [
+            "xqc",
+            "youtube.com/@Some-One",
+            "youtu.be/W7pvT-hFYrA",
+            "twitch.tv/videos/123",
+        ] {
+            let target = Target::parse(input).unwrap();
+            let name = pipe_name(&target.label, 1_765_000_000_123);
+            assert!(!name.contains([' ', '\\', '"', '\'']), "{name}");
+            let player = read_name(&name).unwrap();
+            assert_eq!(player.label, target.label);
+            assert_eq!(player.opened_at.as_millisecond(), 1_765_000_000_123);
+            assert_eq!(player.pipe, format!(r"\\.\pipe\{name}"));
+        }
+        assert_eq!(read_name("mpv"), None);
+        assert_eq!(read_name("lurktui-x-y"), None);
+    }
+}
