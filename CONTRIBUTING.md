@@ -25,11 +25,12 @@ Pull requests are checked with the last three.
 | File | Purpose |
 |---|---|
 | `src/main.rs` | the commands |
-| `src/target.rs` | turns a name or link into a stream URL; only the three sites are accepted |
+| `src/target.rs` | turns a name or link into a stream URL; only the supported sites are accepted |
 | `src/launch.rs` | starts streamlink and reads its log for the status |
 | `src/chat.rs` | opens the chat |
 | `src/twitch.rs` | Twitch login and API |
 | `src/app.rs`, `src/panel.rs` | the list and its settings popup: state and keys |
+| `src/extras.rs` | `extras.txt`, `stream extra`, and whether those streams are live |
 | `src/ui.rs` | drawing |
 | `src/cover.rs` | loads category covers and draws them as characters |
 | `src/list.rs` | the loop that loads data and carries out the actions |

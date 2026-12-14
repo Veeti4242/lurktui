@@ -15,6 +15,7 @@ use ratatui::{
 
 use crate::{
     app::{App, Query, Row, View},
+    extras::Check,
     launch::{Status, log_tail},
     panel::Panel,
 };
@@ -30,13 +31,16 @@ const HELP: &[(&str, &str)] = &[
     ("x", "close the stream"),
     ("Q", "quality, low latency and segments"),
     ("b", "bell: notify when the channel goes live"),
-    ("f", "favourite: keep at the top"),
+    ("f", "favourite; other sites: add to or remove from extras"),
     ("y", "copy the link"),
     ("ctrl+enter, ctrl+o", "open in the browser"),
     ("l", "show or hide streamlink's output"),
     ("i", "show or hide the cover"),
     ("/", "find, or type a name or link to open"),
-    ("1 2 3 4, tab", "following, top, categories, search"),
+    (
+        "1 2 3 4 5, tab",
+        "following, top, categories, search, extras",
+    ),
     ("esc", "clear the text, leave the category"),
     ("j k g G, arrows", "move"),
     ("o", "hide or show offline channels"),
@@ -136,6 +140,7 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         ("2", "Top", app.view == View::Top),
         ("3", "Categories", app.view == View::Categories || category),
         ("4", "Search", app.view == View::Search),
+        ("5", "Extras", app.view == View::Extras),
     ] {
         title.push(format!(" {key} ").dark_gray());
         let name = format!("{name} ");
@@ -149,6 +154,7 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     let page = app.query().and_then(|q| app.pages.get(&q));
     let (loading, at) = match app.view {
         View::Following => (app.loading, app.updated),
+        View::Extras => (!app.pending_checks.is_empty(), None),
         _ => {
             let query = app.query();
             (query.is_some() && app.pending == query, page.map(|p| p.at))
@@ -323,6 +329,23 @@ fn table_row<'a>(app: &App, row: &Row, now: Timestamp) -> TableRow<'a> {
                     .chain([Cell::from(game.name.clone()).column_span(4)]),
             );
         }
+        Row::Extra { extra, bell, check } => {
+            if *bell {
+                ring = "🔔".yellow();
+            }
+            viewers = extra.target.site().to_owned();
+            dim = !matches!(check, Some(Check::Live(_)));
+            middle = match check {
+                Some(Check::Live(info)) => {
+                    mark = "●".red();
+                    info.title.clone().unwrap_or_default()
+                }
+                Some(Check::Offline) => "offline".into(),
+                Some(Check::Failed(_)) => "unknown".into(),
+                None => "checking...".into(),
+            };
+            extra.name.clone()
+        }
         Row::Channel {
             name,
             favourite,
@@ -383,7 +406,18 @@ fn detail_line<'a>(app: &'a App, row: Option<&Row>) -> Line<'a> {
             return Line::from(format!(" opening {}: {step}", launch.target.label)).yellow();
         }
     }
-    if app.need_login {
+    if let Some(Row::Extra { check, .. }) = row {
+        return match check {
+            Some(Check::Live(info)) => {
+                let texts = [&info.title, &info.category].into_iter().flatten();
+                let texts: Vec<&str> = texts.map(String::as_str).collect();
+                Line::from(format!(" {}", texts.join("  ·  ")))
+            }
+            Some(Check::Failed(reason)) => Line::from(format!(" {reason}")).yellow(),
+            _ => Line::default(),
+        };
+    }
+    if app.need_login && app.view != View::Extras {
         return Line::from(" no live status: not logged in to Twitch (run: stream login)").yellow();
     }
     match row {
@@ -402,7 +436,15 @@ fn empty_text(app: &App) -> Text<'static> {
         &["loading..."]
     } else if app.view == View::Search && query.is_none() {
         &["Type to search all Twitch channels, or paste a link."]
-    } else if app.need_login {
+    } else if app.view == View::Extras && app.filter.is_empty() {
+        &[
+            "Your own streams from YouTube, TikTok and Kick. To add one:",
+            "",
+            "/                 type or paste its link here, then press ctrl+f",
+            "in the browser    right-click its page, Add to my list",
+            "in a terminal     stream extra add LINK NAME",
+        ]
+    } else if app.need_login && app.view != View::Extras {
         &[
             "Your Twitch follows will be listed here.",
             "",
@@ -514,6 +556,25 @@ mod tests {
         check(&app, &[name]);
         app.view = View::Search;
         check(&app, &["Type to search"]);
+    }
+
+    #[test]
+    fn shows_extras() {
+        let mut app = sample::sample_extras();
+        app.view = View::Extras;
+        check(&app, &["Space", "youtube", "checking...", "🔔", "5 Extras"]);
+        let extra = app.extras[0].clone();
+        let info = crate::extras::Info {
+            title: Some("Moon".into()),
+            category: Some("Science".into()),
+            ..Default::default()
+        };
+        app.set_check(&extra, Check::Live(info));
+        check(&app, &["Moon  ·  Science"]);
+        app.set_check(&extra, Check::Failed("no network".into()));
+        check(&app, &["unknown", "no network"]);
+        app.extras.clear();
+        check(&app, &["stream extra add"]);
     }
 
     #[test]

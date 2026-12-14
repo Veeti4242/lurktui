@@ -109,7 +109,12 @@ fn typed_channel_or_link() {
 
     press(&mut app, KeyCode::Esc);
     type_text(&mut app, "/https://youtu.be/W7pvTphFYrA");
-    assert_eq!(ctrl(&mut app, KeyCode::Char('b')), None); // Twitch only
+    assert_eq!(ctrl(&mut app, KeyCode::Char('b')), None); // after adding it
+    let video = Target::parse("youtu.be/W7pvTphFYrA").unwrap();
+    assert_eq!(
+        ctrl(&mut app, KeyCode::Char('f')),
+        Some(Action::AddExtra(video))
+    );
     match press(&mut app, KeyCode::Enter) {
         Some(Action::Open(t)) => assert!(t.url.ends_with("watch?v=W7pvTphFYrA")),
         other => panic!("{other:?}"),
@@ -361,7 +366,7 @@ fn altgr_types_characters() {
 #[test]
 fn empty_list_is_safe() {
     let mut app = App::default();
-    for view in "1234".chars() {
+    for view in "12345".chars() {
         letter(&mut app, view);
         press(&mut app, KeyCode::Esc);
         type_text(&mut app, "cfbxyQjkgG");
@@ -371,4 +376,75 @@ fn empty_list_is_safe() {
         }
     }
     assert_eq!(letter(&mut app, 'q'), Some(Action::Quit));
+}
+
+fn live_check(id: &str) -> Check {
+    Check::Live(extras::Info {
+        id: Some(id.into()),
+        title: Some(format!("title {id}")),
+        category: None,
+    })
+}
+
+/// Two extras, of which the second has a bell.
+pub fn sample_extras() -> App {
+    let extras = [("youtube.com/@NASA", "Space"), ("kick.com/train", "")];
+    let mut app = App {
+        extras: extras.map(|(l, n)| extras::tests::extra(l, n)).into(),
+        ..sample()
+    };
+    let bell = app.extras[1].target.url.clone();
+    app.saved.extra_bells.push(bell);
+    app
+}
+
+#[test]
+fn checks_extras_when_needed() {
+    let mut app = sample_extras();
+    let [nasa, train] = [app.extras[0].clone(), app.extras[1].clone()];
+    assert_eq!(app.needed_checks(), std::slice::from_ref(&train));
+    letter(&mut app, '5');
+    assert_eq!(app.needed_checks(), [nasa.clone(), train.clone()]);
+    app.pending_checks.insert(nasa.target.url.clone());
+    assert_eq!(app.needed_checks(), std::slice::from_ref(&train));
+
+    app.set_check(&nasa, Check::Offline);
+    app.set_check(&train, live_check("1"));
+    assert!(app.needed_checks().is_empty());
+    assert_eq!(keys(&app), ["kick train", "youtube @NASA"], "live first");
+    letter(&mut app, 'o');
+    assert_eq!(keys(&app), ["kick train"]);
+    type_text(&mut app, "/space");
+    assert_eq!(keys(&app), ["youtube @NASA"]);
+    press(&mut app, KeyCode::Esc);
+    letter(&mut app, 'r');
+    assert_eq!(app.needed_checks(), [nasa, train]);
+}
+
+#[test]
+fn notifies_about_extras_with_a_bell() {
+    let mut app = sample_extras();
+    let [nasa, train] = [app.extras[0].clone(), app.extras[1].clone()];
+    let mut live = |extra, check| app.set_check(extra, check).map(|news| news.title);
+    assert_eq!(live(&train, live_check("1")), None, "live from the start");
+    assert_eq!(live(&train, Check::Offline), None);
+    assert_eq!(live(&train, live_check("1")), None, "the same stream");
+    assert_eq!(live(&train, live_check("2")), Some("title 2".into()));
+    assert_eq!(live(&nasa, Check::Offline), None);
+    assert_eq!(live(&nasa, live_check("3")), None, "no bell");
+}
+
+#[test]
+fn keys_for_extras() {
+    let mut app = sample_extras();
+    letter(&mut app, '5');
+    let nasa = app.extras[0].clone();
+    let bell = Some(Action::ToggleExtraBell(nasa.clone()));
+    assert_eq!(letter(&mut app, 'b'), bell);
+    let remove = Some(Action::RemoveExtra(nasa.clone()));
+    assert_eq!(letter(&mut app, 'f'), remove);
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        Some(Action::Open(nasa.target))
+    );
 }

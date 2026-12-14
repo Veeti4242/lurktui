@@ -16,8 +16,9 @@ use ratatui::{
 use crate::{
     app::{Action, App, Page, Query},
     chat, cover,
+    extras::{self, Check, Extra},
     launch::Launch,
-    notify,
+    notify::{self, News},
     store::{Config, Playback, State},
     target::Target,
     twitch::{self, Follow, LiveStream, NeedLogin},
@@ -104,6 +105,7 @@ pub fn run(terminal: &mut DefaultTerminal, config: Config, saved: State) -> Resu
     let (requests, updates) = start_worker();
     let (wanted_covers, covers) = cover::start_loader();
     let (clicked, clicks) = mpsc::channel();
+    let (checked, checks) = mpsc::channel();
     let mut have_follows = false;
     let mut asked: Option<Instant> = None;
     let mut refresh = false;
@@ -114,9 +116,13 @@ pub fn run(terminal: &mut DefaultTerminal, config: Config, saved: State) -> Resu
                 Update::Live { live, extra } => {
                     app.loading = false;
                     for stream in app.set_live(live, extra) {
-                        if let Err(e) = notify::live(&stream, &clicked) {
-                            app.message = Some(format!("{} is live ({e:#})", stream.name));
-                        }
+                        let news = News {
+                            target: Target::twitch(&stream.login)?,
+                            name: stream.name,
+                            title: stream.title,
+                            category: stream.game,
+                        };
+                        tell(&mut app, &news, &clicked);
                     }
                 }
                 Update::Follows(follows) => {
@@ -141,6 +147,11 @@ pub fn run(terminal: &mut DefaultTerminal, config: Config, saved: State) -> Resu
         while let Ok((id, cover)) = covers.try_recv() {
             app.add_cover(id, cover);
         }
+        while let Ok((extra, check)) = checks.try_recv() {
+            if let Some(news) = app.set_check(&extra, check) {
+                tell(&mut app, &news, &clicked);
+            }
+        }
         while let Ok(target) = clicks.try_recv() {
             open(&mut app, &target);
         }
@@ -157,12 +168,17 @@ pub fn run(terminal: &mut DefaultTerminal, config: Config, saved: State) -> Resu
             if let Ok(saved) = State::load() {
                 app.saved = saved;
             }
+            load_extras(&mut app);
             requests.send(Request::Following {
                 extra: app.extra_channels(),
                 follows: refresh || !have_follows,
             })?;
             asked = Some(Instant::now());
             refresh = false;
+        }
+        for extra in app.needed_checks() {
+            app.pending_checks.insert(extra.target.url.clone());
+            start_check(extra, checked.clone());
         }
         if let Some((query, after)) = app.needed() {
             app.pending = Some(query.clone());
@@ -206,6 +222,29 @@ pub fn run(terminal: &mut DefaultTerminal, config: Config, saved: State) -> Resu
     }
 }
 
+/// Each check is mostly waiting for streamlink, so it gets its own thread.
+fn start_check(extra: Extra, checked: mpsc::Sender<(Extra, Check)>) {
+    thread::spawn(move || {
+        let check = extra.check();
+        // Fails only when the list is closed.
+        let _ = checked.send((extra, check));
+    });
+}
+
+/// The user may have edited the file. With a mistake in it, the list stays.
+fn load_extras(app: &mut App) {
+    match extras::load() {
+        Ok(extras) => app.extras = extras,
+        Err(e) => app.message = Some(format!("{e:#}")),
+    }
+}
+
+fn tell(app: &mut App, news: &News, clicked: &mpsc::Sender<Target>) {
+    if let Err(e) = notify::live(news, clicked) {
+        app.message = Some(format!("{} is live ({e:#})", news.name));
+    }
+}
+
 fn act(app: &mut App, action: Action) -> Result<()> {
     match action {
         Action::Open(target) => open(app, &target),
@@ -240,11 +279,25 @@ fn act(app: &mut App, action: Action) -> Result<()> {
         Action::ToggleBell(login) => {
             let mut on = false;
             app.saved = State::update(|s| on = toggle(&mut s.bells, &login))?;
-            app.message = Some(if on {
-                format!("bell on: you are told when {login} goes live while this is open")
-            } else {
-                format!("bell off for {login}")
-            });
+            app.message = Some(bell_text(on, &login));
+        }
+        Action::AddExtra(target) => {
+            let extra = extras::add(&target, "")?;
+            app.message = Some(format!("added {} to the extras", extra.name));
+            load_extras(app);
+        }
+        Action::RemoveExtra(extra) => {
+            let url = &extra.target.url;
+            extras::remove(url)?;
+            app.saved = State::update(|s| s.extra_bells.retain(|b| b != url))?;
+            app.message = Some(format!("removed {} from the extras", extra.name));
+            load_extras(app);
+        }
+        Action::ToggleExtraBell(extra) => {
+            let mut on = false;
+            let url = &extra.target.url;
+            app.saved = State::update(|s| on = toggle(&mut s.extra_bells, url))?;
+            app.message = Some(bell_text(on, &extra.name));
         }
         Action::SavePlayback(target, playback) => save_playback(app, &target, playback)?,
         Action::Refresh | Action::Quit => {}
@@ -294,6 +347,14 @@ fn save_playback(app: &mut App, target: &Target, playback: Playback) -> Result<(
         app.message = Some(format!("saved for {}", target.label));
     }
     Ok(())
+}
+
+fn bell_text(on: bool, name: &str) -> String {
+    if on {
+        format!("bell on: you are told when {name} goes live while this is open")
+    } else {
+        format!("bell off for {name}")
+    }
 }
 
 /// Adds or removes the entry; `true` if it is now in the list.

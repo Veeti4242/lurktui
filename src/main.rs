@@ -2,6 +2,7 @@ mod app;
 mod browser;
 mod chat;
 mod cover;
+mod extras;
 mod irc;
 mod launch;
 mod list;
@@ -39,7 +40,7 @@ use crate::{
     twitch::NeedLogin,
 };
 
-/// Watch Twitch, YouTube and TikTok livestreams in mpv.
+/// Watch Twitch, YouTube, TikTok and Kick livestreams in mpv.
 ///
 /// Without arguments, shows your Twitch channels as a list to browse.
 #[derive(Parser)]
@@ -50,7 +51,7 @@ use crate::{
     after_help = EXAMPLES
 )]
 struct Cli {
-    /// Twitch channel, @tiktokname, or a Twitch/YouTube/TikTok link
+    /// Twitch channel, @tiktokname, or a Twitch/YouTube/TikTok/Kick link
     target: Option<String>,
     /// Stream quality, e.g. 720p for at most 720p
     #[arg(short, long)]
@@ -142,6 +143,15 @@ enum Cmd {
     Bell {
         #[command(subcommand)]
         change: Option<Change>,
+    },
+    /// Print your own list of streams from YouTube, TikTok and Kick and which
+    /// are live, or change it
+    Extra {
+        /// As JSON
+        #[arg(long)]
+        json: bool,
+        #[command(subcommand)]
+        change: Option<extras::Change>,
     },
     /// Connect your Twitch account
     Login {
@@ -245,6 +255,7 @@ fn run_command(command: Cmd) -> Result<()> {
         } => irc::run(&channel, limit, seconds, json),
         Cmd::Fav { change } => change_list(change, |s| &mut s.favourites),
         Cmd::Bell { change } => change_list(change, |s| &mut s.bells),
+        Cmd::Extra { json, change } => extras::run(change, json),
         Cmd::Login { own_app } => twitch::login(own_app),
         Cmd::Logout => twitch::logout(),
         Cmd::Extension => browser::install(),

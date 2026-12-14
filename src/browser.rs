@@ -14,10 +14,10 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    chat,
+    chat, extras,
     launch::{Launch, Status},
     store::{self, Config, State},
-    target::Target,
+    target::{Chat, Target},
 };
 
 /// Follows from the `key` in the extension's manifest.
@@ -42,6 +42,9 @@ const FILES: &[(&str, &[u8])] = &[
 #[derive(Deserialize)]
 struct Request {
     url: String,
+    /// Add it to the user's list instead of opening it.
+    #[serde(default)]
+    add: bool,
 }
 
 /// `stream extension`: writes the extension and tells the browsers about this program.
@@ -122,20 +125,41 @@ pub fn is_caller(first_argument: Option<&OsStr>) -> bool {
     first_argument.is_some_and(|a| a == ORIGIN)
 }
 
-/// Opens the stream the extension asks for, and answers once it plays.
+/// Opens or adds the stream the extension asks for, and answers once it plays
+/// or is in the list.
 pub fn serve() -> Result<()> {
     let (mut input, mut output) = take_pipes()?;
-    let answer = match read(&mut input).and_then(|request| open(&request)) {
-        Ok(()) => json!({ "playing": true }),
+    let done = read(&mut input).and_then(|request| {
+        let target = Target::parse(&request.url)?;
+        if request.add {
+            add(&target)
+        } else {
+            open(&target)
+        }
+    });
+    let answer = match done {
+        Ok(()) => json!({ "done": true }),
         Err(e) => json!({ "error": format!("{e:#}") }),
     };
     write(&mut output, &answer)
 }
 
-fn open(request: &Request) -> Result<()> {
-    let target = Target::parse(&request.url)?;
+/// Twitch channels become favourites, the others extras.
+fn add(target: &Target) -> Result<()> {
+    if let Chat::Twitch(login) = &target.chat {
+        return State::update(|state| {
+            if !state.favourites.contains(login) {
+                state.favourites.push(login.clone());
+            }
+        })
+        .map(drop);
+    }
+    extras::add(target, "").map(drop)
+}
+
+fn open(target: &Target) -> Result<()> {
     let config = Config::load()?;
-    let mut launch = Launch::start(&target, &State::load()?.playback(&target, &config))?;
+    let mut launch = Launch::start(target, &State::load()?.playback(target, &config))?;
     loop {
         match launch.status() {
             Status::Opening(_) => thread::sleep(Duration::from_millis(100)),
@@ -144,7 +168,7 @@ fn open(request: &Request) -> Result<()> {
         }
     }
     if config.open_chat {
-        chat::open(&target, &config.chat)?;
+        chat::open(target, &config.chat)?;
     }
     Ok(())
 }
@@ -221,7 +245,11 @@ mod tests {
         let mut message = 27_u32.to_ne_bytes().to_vec();
         message.extend(br#"{"url":"https://a.b/c?d=1"}"#);
         message.extend(b"left over");
-        assert_eq!(read(&mut &message[..]).unwrap().url, "https://a.b/c?d=1");
+        let request = read(&mut &message[..]).unwrap();
+        assert_eq!(
+            (request.url.as_str(), request.add),
+            ("https://a.b/c?d=1", false)
+        );
         assert!(read(&mut &message[..10]).is_err());
         assert!(read(&mut &[0xff_u8; 8][..]).is_err());
 

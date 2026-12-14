@@ -1,7 +1,7 @@
 //! Turns what the user typed (a name or a link) into a stream URL.
 //!
 //! The URL handed to streamlink is always rebuilt from validated parts and is
-//! limited to three sites, so a link from an untrusted place (such as a
+//! limited to a few sites, so a link from an untrusted place (such as a
 //! browser) cannot smuggle in options or other addresses.
 
 use anyhow::{Result, anyhow, bail};
@@ -23,6 +23,19 @@ pub enum Chat {
     YouTube(String),
     None,
 }
+
+/// First path segments on kick.com that are pages, not channels.
+const KICK_PAGES: &[&str] = &[
+    "browse",
+    "categories",
+    "category",
+    "clips",
+    "dashboard",
+    "following",
+    "search",
+    "settings",
+    "video",
+];
 
 /// First path segments on twitch.tv that are pages, not channels.
 const TWITCH_PAGES: &[&str] = &[
@@ -83,6 +96,32 @@ impl Target {
         }
     }
 
+    /// The site's name in lower case.
+    pub fn site(&self) -> &'static str {
+        match Url::parse(&self.url).ok().as_ref().and_then(Url::host_str) {
+            Some("www.youtube.com") => "youtube",
+            Some("www.tiktok.com") => "tiktok",
+            Some("kick.com") => "kick",
+            _ => "twitch",
+        }
+    }
+
+    fn kick(name: &str) -> Result<Self> {
+        let ok = (1..=64).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        let name = name.to_ascii_lowercase();
+        if !ok || KICK_PAGES.contains(&name.as_str()) {
+            bail!("'{name}' is not a Kick channel");
+        }
+        Ok(Self {
+            label: format!("kick {name}"),
+            url: format!("https://kick.com/{name}"),
+            chat: Chat::None,
+        })
+    }
+
     fn tiktok(name: &str) -> Result<Self> {
         let ok = (1..=64).contains(&name.len())
             && name
@@ -124,7 +163,11 @@ impl Target {
                 [id] => Self::youtube_video(id),
                 _ => bail!("not a YouTube video link"),
             },
-            _ => bail!("unsupported site '{host}' (Twitch, YouTube and TikTok only)"),
+            "kick.com" | "www.kick.com" => match path.as_slice() {
+                [name] => Self::kick(name),
+                _ => bail!("not a Kick channel link (expected kick.com/name)"),
+            },
+            _ => bail!("unsupported site '{host}' (Twitch, YouTube, TikTok and Kick only)"),
         }
     }
 
@@ -255,6 +298,24 @@ mod tests {
     }
 
     #[test]
+    fn kick_links() {
+        assert_eq!(
+            url("https://kick.com/Some_One-1?x=2"),
+            "https://kick.com/some_one-1"
+        );
+        assert_eq!(Target::parse("kick.com/a").unwrap().label, "kick a");
+    }
+
+    #[test]
+    fn sites() {
+        let site = |s: &str| Target::parse(s).unwrap().site();
+        assert_eq!(site("xqc"), "twitch");
+        assert_eq!(site("@someone"), "tiktok");
+        assert_eq!(site("youtu.be/W7pvTphFYrA"), "youtube");
+        assert_eq!(site("kick.com/a"), "kick");
+    }
+
+    #[test]
     fn chats() {
         let chat = |s: &str| Target::parse(s).unwrap().chat;
         assert_eq!(chat("XQC"), Chat::Twitch("xqc".into()));
@@ -288,6 +349,8 @@ mod tests {
             "https://www.twitch.tv/",
             "https://clips.twitch.tv/Abc",
             "https://www.tiktok.com/@a/video/123",
+            "https://kick.com/browse",
+            "https://kick.com/a/videos/1234",
             // Both were typed for real: an ID missing two characters, and a glued "best".
             "https://www.youtube.com/watch?v=W7pvTphFY",
             "besthttps://www.youtube.com/watch?v=W7pvTphFYrA",

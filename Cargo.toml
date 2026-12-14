@@ -2,7 +2,7 @@
 name = "lurktui"
 version = "0.3.0"
 edition = "2024"
-description = "Watch Twitch, YouTube and TikTok livestreams in mpv, from a terminal list of the channels you follow"
+description = "Watch Twitch, YouTube, TikTok and Kick livestreams in mpv, from a terminal list of the channels you follow"
 license = "MIT"
 repository = "https://github.com/Veeti4242/lurktui"
 keywords = ["twitch", "streamlink", "mpv", "tui", "livestream"]

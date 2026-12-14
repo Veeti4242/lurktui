@@ -14,7 +14,9 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::{
     cover::{self, Cover},
+    extras::{self, Check, Extra},
     launch::{Launch, Status},
+    notify::News,
     panel::{Panel, PanelKey},
     store::{Config, Playback, State},
     target::{Chat, Target},
@@ -28,6 +30,11 @@ pub mod tests;
 const TYPING_PAUSE: Duration = Duration::from_millis(300);
 /// Age after which a page is loaded again when it is shown the next time.
 const PAGE_AGE: Duration = Duration::from_secs(120);
+/// Age after which an extra is checked again. A check is heavier than asking
+/// Twitch, so it is not part of every refresh.
+const CHECK_AGE: Duration = Duration::from_secs(120);
+/// The same after a failed check, while the extras are shown.
+const RETRY_AGE: Duration = Duration::from_secs(30);
 /// Covers kept in memory, about 80 kB each.
 const MAX_COVERS: usize = 300;
 
@@ -42,6 +49,9 @@ pub enum Action {
     ToggleFavourite(String),
     ToggleCategory(Game),
     ToggleBell(String),
+    AddExtra(Target),
+    RemoveExtra(Extra),
+    ToggleExtraBell(Extra),
     SavePlayback(Target, Playback),
     Refresh,
     Quit,
@@ -55,6 +65,7 @@ pub enum View {
     Categories,
     Category(Game),
     Search,
+    Extras,
 }
 
 /// Something to load from Twitch for the views other than Following.
@@ -98,6 +109,11 @@ pub enum Row {
         live: Option<LiveStream>,
     },
     Category(Game),
+    Extra {
+        extra: Extra,
+        bell: bool,
+        check: Option<Check>,
+    },
     /// The typed text itself, for something that is not in the list.
     Typed(Target),
 }
@@ -108,6 +124,7 @@ impl Row {
         match self {
             Row::Channel { login, .. } => login,
             Row::Category(game) => &game.id,
+            Row::Extra { extra, .. } => &extra.target.label,
             Row::Typed(target) => &target.label,
         }
     }
@@ -120,7 +137,7 @@ impl Row {
                 (&stream.game_id, &stream.game)
             }
             Row::Category(game) => (&game.id, &game.name),
-            Row::Typed(_) => return None,
+            Row::Extra { .. } | Row::Typed(_) => return None,
         };
         (!id.is_empty()).then_some((id, name))
     }
@@ -129,6 +146,7 @@ impl Row {
         match self {
             Row::Channel { login, .. } => Target::twitch(login).ok(),
             Row::Category(_) => None,
+            Row::Extra { extra, check, .. } => Some(extra.live_target(check.as_ref())),
             Row::Typed(target) => Some(target.clone()),
         }
     }
@@ -151,6 +169,11 @@ pub struct App {
     /// By category id; `None` if it has no cover.
     covers: HashMap<String, Option<Cover>>,
     pub pending_covers: HashSet<String>,
+
+    pub extras: Vec<Extra>,
+    /// By link, with the time; without one it is due again.
+    checks: HashMap<String, (Check, Option<Instant>)>,
+    pub pending_checks: HashSet<String>,
 
     pub filter: String,
     pub filtering: bool,
@@ -179,6 +202,8 @@ pub struct App {
 
     /// Streams seen so far, so each one is announced once.
     seen: HashSet<(String, Timestamp)>,
+    /// The same for the extras, by link and stream ID.
+    seen_extras: HashSet<(String, String)>,
     /// Channels outside the follows that the last update included.
     polled: Vec<String>,
 }
@@ -220,11 +245,14 @@ impl App {
                 games.into_iter().cloned().map(Row::Category).collect()
             }
             View::Search => self.found(page, &filter),
+            View::Extras => self.extra_rows(&filter),
         };
-        if matches!(self.view, View::Following | View::Search)
+        if matches!(self.view, View::Following | View::Search | View::Extras)
             && !filter.is_empty()
             && let Ok(target) = Target::parse(&self.filter)
             && !rows.iter().any(|r| r.key() == target.label)
+            // There a name is only meant to find something in the list.
+            && (self.view != View::Extras || target.site() != "twitch")
         {
             rows.push(Row::Typed(target));
         }
@@ -283,6 +311,77 @@ impl App {
         rows
     }
 
+    /// In the order of the file, but live ones first.
+    fn extra_rows(&self, filter: &str) -> Vec<Row> {
+        let mut rows: Vec<(bool, Row)> = Vec::new();
+        for extra in &self.extras {
+            let url = &extra.target.url;
+            let check = self.checks.get(url).map(|(check, _)| check.clone());
+            let title = match &check {
+                Some(Check::Live(info)) => info.title.as_deref(),
+                _ => None,
+            };
+            let texts = [&extra.name, &extra.target.label, title.unwrap_or_default()];
+            let found = texts.iter().any(|t| t.to_lowercase().contains(filter));
+            let offline = check == Some(Check::Offline);
+            let hidden = offline && self.hide_offline && filter.is_empty();
+            if found && !hidden {
+                let live = matches!(check, Some(Check::Live(_)));
+                let bell = self.saved.extra_bells.contains(url);
+                let extra = extra.clone();
+                rows.push((live, Row::Extra { extra, bell, check }));
+            }
+        }
+        rows.sort_by_key(|(live, _)| !live);
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    /// The extras to check now: all while they are shown, or else only those
+    /// with a bell.
+    pub fn needed_checks(&self) -> Vec<Extra> {
+        let free = extras::PARALLEL.saturating_sub(self.pending_checks.len());
+        let due = |extra: &&Extra| {
+            let url = &extra.target.url;
+            let shown = self.view == View::Extras;
+            let wanted = shown || self.saved.extra_bells.contains(url);
+            let recent = self.checks.get(url).is_some_and(|(check, at)| {
+                let failed = matches!(check, Check::Failed(_));
+                let age = if shown && failed {
+                    RETRY_AGE
+                } else {
+                    CHECK_AGE
+                };
+                at.is_some_and(|at| at.elapsed() < age)
+            });
+            wanted && !recent && !self.pending_checks.contains(url)
+        };
+        self.extras.iter().filter(due).take(free).cloned().collect()
+    }
+
+    /// Takes the result of a check; returns the stream to notify about if it
+    /// has a bell and has started since the last one.
+    pub fn set_check(&mut self, extra: &Extra, check: Check) -> Option<News> {
+        let url = &extra.target.url;
+        self.pending_checks.remove(url);
+        let mut news = None;
+        if let Check::Live(info) = &check {
+            let id = info.id.clone().unwrap_or_default();
+            let new = self.seen_extras.insert((url.clone(), id));
+            let known = self.checks.contains_key(url);
+            if new && known && self.saved.extra_bells.contains(url) {
+                news = Some(News {
+                    target: extra.live_target(Some(&check)),
+                    name: extra.name.clone(),
+                    title: info.title.clone().unwrap_or_default(),
+                    category: info.category.clone().unwrap_or_default(),
+                });
+            }
+        }
+        let checked = (check, Some(Instant::now()));
+        self.checks.insert(url.clone(), checked);
+        news
+    }
+
     pub fn is_favourite(&self, game: &Game) -> bool {
         self.saved.categories.iter().any(|g| g.id == game.id)
     }
@@ -311,7 +410,7 @@ impl App {
     pub fn query(&self) -> Option<Query> {
         let text = self.filter.trim().to_lowercase();
         match &self.view {
-            View::Following => None,
+            View::Following | View::Extras => None,
             View::Top => Some(Query::Streams(None)),
             View::Category(game) => Some(Query::Streams(Some(game.clone()))),
             View::Categories => Some(Query::Games(text)),
@@ -594,7 +693,7 @@ impl App {
                 self.typed();
             }
             KeyCode::Tab => self.next_view(1),
-            KeyCode::BackTab => self.next_view(3),
+            KeyCode::BackTab => self.next_view(4),
             KeyCode::Char(c) => return self.command(c, &rows),
             _ => {}
         }
@@ -611,6 +710,9 @@ impl App {
                 if let Some(query) = self.query() {
                     self.pages.remove(&query);
                 }
+                if self.view == View::Extras {
+                    self.checks.values_mut().for_each(|(_, at)| *at = None);
+                }
                 self.covers.retain(|_, cover| cover.is_some());
                 return Some(Action::Refresh);
             }
@@ -618,6 +720,7 @@ impl App {
             '2' => self.show(View::Top),
             '3' => self.show(View::Categories),
             '4' => self.show(View::Search),
+            '5' => self.show(View::Extras),
             '/' => self.filtering = true,
             'j' => self.step(rows, 1),
             'k' => self.step(rows, -1),
@@ -645,9 +748,20 @@ impl App {
                 self.selected = Some(game.id.clone());
                 return Some(Action::ToggleCategory(game.clone()));
             }
+            'f' | 'b' if let Some(Row::Extra { extra, .. }) = row => {
+                self.selected = Some(extra.target.label.clone());
+                return Some(match c {
+                    'f' => Action::RemoveExtra(extra.clone()),
+                    _ => Action::ToggleExtraBell(extra.clone()),
+                });
+            }
             'f' | 'b' => {
-                let Chat::Twitch(login) = target?.chat else {
-                    self.message = Some("that only works for Twitch channels".into());
+                let target = target?;
+                let Chat::Twitch(login) = target.chat else {
+                    if c == 'f' {
+                        return Some(Action::AddExtra(target));
+                    }
+                    self.message = Some("add it to the extras with f first".into());
                     return None;
                 };
                 // Keep the cursor on the channel when it moves in the list.
@@ -687,7 +801,13 @@ impl App {
     }
 
     fn next_view(&mut self, by: usize) {
-        const VIEWS: [View; 4] = [View::Following, View::Top, View::Categories, View::Search];
+        const VIEWS: [View; 5] = [
+            View::Following,
+            View::Top,
+            View::Categories,
+            View::Search,
+            View::Extras,
+        ];
         let now = match &self.view {
             View::Category(_) => &View::Categories,
             view => view,

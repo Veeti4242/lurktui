@@ -4,11 +4,20 @@ use std::sync::mpsc;
 
 use anyhow::Result;
 
-use crate::{target::Target, twitch::LiveStream};
+use crate::target::Target;
+
+/// What has gone live.
+#[derive(Debug, Clone, PartialEq)]
+pub struct News {
+    pub target: Target,
+    pub name: String,
+    pub title: String,
+    pub category: String,
+}
 
 /// Shows a notification; clicking it sends the channel to `clicked`.
 #[cfg(windows)]
-pub fn live(stream: &LiveStream, clicked: &mpsc::Sender<Target>) -> Result<()> {
+pub fn live(news: &News, clicked: &mpsc::Sender<Target>) -> Result<()> {
     use anyhow::Context;
     use tauri_winrt_notification::{Sound, Toast};
 
@@ -19,12 +28,12 @@ pub fn live(stream: &LiveStream, clicked: &mpsc::Sender<Target>) -> Result<()> {
         .context("cannot register for notifications")?;
     key.set_value("DisplayName", &"lurktui")?;
 
-    let target = Target::twitch(&stream.login)?;
+    let target = news.target.clone();
     let clicked = clicked.clone();
     Toast::new(APP_ID)
-        .title(&format!("{} is live", stream.name))
-        .text1(&stream.title)
-        .text2(&stream.game)
+        .title(&format!("{} is live", news.name))
+        .text1(&news.title)
+        .text2(&news.category)
         .sound(Some(Sound::Default))
         .on_activated(move |_| {
             let _ = clicked.send(target.clone());
@@ -36,7 +45,7 @@ pub fn live(stream: &LiveStream, clicked: &mpsc::Sender<Target>) -> Result<()> {
 
 /// `notify-send` is on most desktops, and tells when the notification is clicked.
 #[cfg(not(windows))]
-pub fn live(stream: &LiveStream, clicked: &mpsc::Sender<Target>) -> Result<()> {
+pub fn live(news: &News, clicked: &mpsc::Sender<Target>) -> Result<()> {
     use std::{
         process::{Command, Stdio},
         thread,
@@ -44,15 +53,15 @@ pub fn live(stream: &LiveStream, clicked: &mpsc::Sender<Target>) -> Result<()> {
 
     use anyhow::Context;
 
-    let target = Target::twitch(&stream.login)?;
+    let target = news.target.clone();
     let clicked = clicked.clone();
     // The text may hold markup, which strangers should not write.
-    let text = format!("{}\n{}", stream.title, stream.game)
+    let text = format!("{}\n{}", news.title, news.category)
         .replace('&', "&amp;")
         .replace('<', "&lt;");
     let child = Command::new("notify-send")
         .args(["--app-name=lurktui", "--action=default=Watch", "--"])
-        .arg(format!("{} is live", stream.name))
+        .arg(format!("{} is live", news.name))
         .arg(text)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

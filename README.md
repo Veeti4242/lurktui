@@ -1,10 +1,11 @@
 # lurktui
 
-Watch Twitch, YouTube and TikTok livestreams in [mpv](https://mpv.io), without keeping a heavy browser tab open. Pick a channel from a list in your terminal, press Enter, and it plays.
+Watch Twitch, YouTube, TikTok and Kick livestreams in [mpv](https://mpv.io), without keeping a heavy browser tab open. Pick a channel from a list in your terminal, press Enter, and it plays.
 
 ![The most watched streams, with the category's cover drawn in the terminal](docs/top.png)
 
 - **Your Twitch follows in one list**, live ones first, with viewers, category and uptime
+- **Your own list of streams** from YouTube, TikTok and Kick, with who is live
 - **Browse and search** the top streams, categories and all channels
 - **Notifications** when the channels you choose go live
 - **Quality and delay** remembered per channel
@@ -79,7 +80,7 @@ What is different from Windows:
 stream                  the list
 stream xqc              open a Twitch channel
 stream @name            open a TikTok live
-stream <link>           open a Twitch, YouTube or TikTok link
+stream <link>           open a Twitch, YouTube, TikTok or Kick link
 stream xqc -q 720p      at most 720p, this time only
 stream xqc --chat       open the chat too
 stream logout           disconnect your Twitch account
@@ -87,7 +88,7 @@ stream logout           disconnect your Twitch account
 
 A channel that is named like a command, such as `top`, can be opened by its link.
 
-Opening streams by name or link works without a Twitch login. The list is for Twitch; YouTube and TikTok streams are opened by name, link or the browser extension.
+Opening streams by name or link works without a Twitch login. Streams from the other sites can be kept under [Extras](#extras).
 
 ### Keys
 
@@ -98,10 +99,10 @@ Opening streams by name or link works without a Twitch login. The list is for Tw
 | x | close the stream |
 | Q | quality, low latency and segments for this channel |
 | b | bell: notify when the channel goes live |
-| f | favourite channel or category: shown first |
+| f | favourite channel or category: shown first. On a link from another site: add it to Extras, or remove it there |
 | y | copy the link |
 | Ctrl+Enter, Ctrl+O | open in the browser |
-| 1 2 3 4, Tab | Following, Top, Categories, Search |
+| 1 2 3 4 5, Tab | Following, Top, Categories, Search, Extras |
 | / | filter or search; in Following it also opens any name or link you type |
 | Esc | clear the text, leave the category |
 | Up/Down, j/k, PgUp/PgDn, g/G | move |
@@ -117,6 +118,25 @@ While typing, Tab opens the chat, and Ctrl with b, f, l, x or y does the same as
 Marks: `●` live, `○` offline, `…` opening, `▶` playing, `★` favourite, `🔔` bell.
 
 ![Categories](docs/categories.png)
+
+### Extras
+
+Extras (`5`) is your own list of streams from YouTube, TikTok and Kick, and shows which are live. To add one:
+
+- in the browser, right-click its page or a link to it and choose "Add to my list"
+- in the list, press `/`, paste the link and press Ctrl+F
+- in a terminal, `stream extra add LINK NAME`
+- or write it in `%APPDATA%\lurktui\extras.txt`, one per line:
+
+  ```text
+  # link, then a name if you like
+  https://www.youtube.com/@federalreserve  Federal Reserve
+  https://kick.com/trainwreckstv
+  ```
+
+The link of a YouTube video adds its channel, so the next stream is found too. Bells work here as well.
+
+These sites have no open list of who is live, so streamlink looks at each one, which takes a few seconds. This happens every two minutes while Extras is shown, and otherwise only for those with a bell.
 
 ### Notifications
 
@@ -134,7 +154,7 @@ Press `b` on a channel to get a Windows notification when it goes live. Clicking
 
 Twitch chat opens in Chatterino if it is installed (`winget install ChatterinoTeam.Chatterino`, or its 7TV version), in a window with just that channel. Otherwise it opens in the browser. You can read without logging in to Chatterino. To write, and to see badges, open Chatterino once from the Start menu and log in under Settings, Accounts. Do not log in from a chat window opened by lurktui: Chatterino forgets it when that window closes. Until you are logged in, it shows "Failed to load channel badges - OAuth token is missing", which is harmless.
 
-YouTube chat opens in the browser and needs the link of the video. There is no chat for TikTok.
+YouTube chat opens in the browser and needs the link of the video. From Extras it opens once the channel is live. There is no chat for TikTok and Kick.
 
 ## For scripts and agents
 
@@ -149,6 +169,7 @@ stream stop quin69      close a stream, or all without a name
 stream watch            a line when a channel goes live, changes category or ends
 stream chat quin69      a Twitch channel's chat as text
 stream fav add quin69   change the favourites (or `bell`, for notifications)
+stream extra            your own list from other sites, and who of it is live
 ```
 
 They work together, and with other programs:
@@ -179,7 +200,9 @@ For Opera, Chrome, Edge and Brave.
 1. Run `stream extension`. It saves the extension in `%LOCALAPPDATA%\lurktui\extension` and tells the browsers where `stream.exe` is.
 2. Open your browser's extensions page, turn on Developer mode, choose "Load unpacked" and select that folder.
 
-On a Twitch, YouTube or TikTok page, use the toolbar button or Alt+W, or right-click the page or a link and choose "Open in mpv". The page's own video is paused once mpv plays. If the stream cannot be opened, a notification says why.
+On a Twitch, YouTube, TikTok or Kick page, use the toolbar button or Alt+W, or right-click the page or a link and choose "Open in mpv". The page's own video is paused once mpv plays. If the stream cannot be opened, a notification says why.
+
+"Add to my list", in the same menu and on a right-click of the toolbar button, keeps the channel: a Twitch one as a favourite, others under [Extras](#extras).
 
 The extension sees a page only when you use it there. Run `stream extension` again after updating or moving `stream.exe`, then reload the extension.
 
@@ -216,7 +239,7 @@ Otherwise, [open an issue](https://github.com/Veeti4242/lurktui/issues) with the
 
 ## Privacy
 
-lurktui has no server and collects nothing. It talks to Twitch for the lists, covers and `stream chat`, and streamlink talks to the site you watch. Your Twitch login is kept in the Windows Credential Manager, or on Linux in a file only you can read.
+lurktui has no server and collects nothing. It talks to Twitch for the lists, covers and `stream chat`, and to YouTube for the channel of a video you add. streamlink talks to the sites you watch and those of your extras. Your Twitch login is kept in the Windows Credential Manager, or on Linux in a file only you can read.
 
 <details>
 <summary>What it saves on Windows, and where</summary>
@@ -224,6 +247,7 @@ lurktui has no server and collects nothing. It talks to Twitch for the lists, co
 | What | Where |
 |---|---|
 | Your settings | `%APPDATA%\lurktui\config.toml` |
+| Extras | `%APPDATA%\lurktui\extras.txt` |
 | Favourites, bells and channel settings | `%APPDATA%\lurktui\state.json` |
 | Twitch login | Windows Credential Manager, `twitch.lurktui` |
 | streamlink logs, kept for 7 days | `%LOCALAPPDATA%\lurktui\logs` |
@@ -241,4 +265,4 @@ Bug reports, ideas, pull requests and forks are welcome. [CONTRIBUTING.md](CONTR
 
 ## License
 
-[MIT](LICENSE). Not affiliated with Twitch, YouTube, TikTok, streamlink, mpv or Chatterino.
+[MIT](LICENSE). Not affiliated with Twitch, YouTube, TikTok, Kick, streamlink, mpv or Chatterino.

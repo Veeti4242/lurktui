@@ -1,6 +1,6 @@
 ---
 name: lurktui
-description: Find, open and follow livestreams with the `stream` command. Use when someone wants to watch a Twitch, YouTube or TikTok live, know who is live, wait for a channel or category, read a Twitch chat, or close what is playing.
+description: Find, open and follow livestreams with the `stream` command. Use when someone wants to watch a Twitch, YouTube, TikTok or Kick live, know who is live, wait for a channel or category, read a Twitch chat, or close what is playing.
 ---
 
 # lurktui
@@ -12,12 +12,13 @@ description: Find, open and follow livestreams with the `stream` command. Use wh
 | `stream live` | the user's Twitch channels that are live, most viewers first |
 | `stream top` | the most watched streams on Twitch (20) |
 | `stream search TEXT` | channels by name, live or not (10); an exact match comes first |
-| `stream NAME` | opens a Twitch channel, `@name` on TikTok, or a Twitch/YouTube/TikTok link; returns once it plays |
+| `stream NAME` | opens a Twitch channel, `@name` on TikTok, or a Twitch/YouTube/TikTok/Kick link; returns once it plays |
 | `stream status` | what is playing, for how long, and mpv's control pipe |
 | `stream stop NAME` | closes it; without a name, closes everything |
 | `stream watch [NAME...]` | prints a line when a channel goes live, changes category or goes offline |
 | `stream chat NAME` | prints a Twitch chat as `user: message` |
 | `stream fav`, `stream bell` | prints the favourites, or the channels that notify; `add NAME...` and `remove NAME...` change them |
+| `stream extra` | the user's own list from YouTube, TikTok and Kick: name, site, live or not, title. Takes some seconds. `add LINK NAME` and `remove NAME` change it |
 
 ## Keep it small
 

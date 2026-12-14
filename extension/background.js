@@ -1,4 +1,5 @@
-// Sends the address of a page or link to lurktui, which opens it in mpv.
+// Sends the address of a page or link to lurktui, which opens it in mpv or adds
+// it to the user's list.
 
 const HOST = "lurktui";
 const SITES = [
@@ -6,6 +7,7 @@ const SITES = [
   "*://*.youtube.com/*",
   "*://youtu.be/*",
   "*://*.tiktok.com/*",
+  "*://*.kick.com/*",
 ];
 
 /** Addresses being opened, so a double click does not open two players. */
@@ -15,28 +17,33 @@ const clearing = new Map();
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: "link",
-      title: "Open link in mpv",
-      contexts: ["link"],
-      targetUrlPatterns: SITES,
-    });
-    chrome.contextMenus.create({
-      id: "page",
-      title: "Open in mpv",
-      contexts: ["page", "video"],
-      documentUrlPatterns: SITES,
-    });
+    const link = { contexts: ["link"], targetUrlPatterns: SITES };
+    const page = { contexts: ["page", "video"], documentUrlPatterns: SITES };
+    const button = { contexts: ["action"] };
+    for (const item of [
+      { id: "link", title: "Open link in mpv", ...link },
+      { id: "add-link", title: "Add link to my list", ...link },
+      { id: "page", title: "Open in mpv", ...page },
+      { id: "add-page", title: "Add to my list", ...page },
+      { id: "add-button", title: "Add to my list", ...button },
+    ]) {
+      chrome.contextMenus.create(item);
+    }
   });
 });
 
 chrome.action.onClicked.addListener((tab) => openPage(tab));
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === "link") {
-    open(info.linkUrl, tab);
-  } else {
-    openPage(tab);
+  switch (info.menuItemId) {
+    case "link":
+      return open(info.linkUrl, tab);
+    case "add-link":
+      return add(info.linkUrl, tab);
+    case "page":
+      return openPage(tab);
+    default:
+      return add(tab.url, tab);
   }
 });
 
@@ -57,24 +64,34 @@ async function open(url, tab) {
   if (!url || opening.has(url)) return false;
   opening.add(url);
   badge(tab, "…", "#b58900");
-  const error = await send(url);
+  const error = await send({ url });
   opening.delete(url);
   if (error) {
-    badge(tab, "!", "#c4314b", 8000);
-    chrome.notifications.create({
-      type: "basic",
-      iconUrl: "icon128.png",
-      title: "Not opened in mpv",
-      message: error,
-    });
+    fail(tab, "Not opened in mpv", error);
     return false;
   }
   badge(tab, "▶", "#2e7d32", 4000);
   return true;
 }
 
-/** Resolves once the stream plays, or with a message if it does not. */
-function send(url) {
+/** Twitch channels become favourites, the others are shown under Extras. */
+async function add(url, tab) {
+  if (!url) return;
+  const error = await send({ url, add: true });
+  if (error) {
+    fail(tab, "Not added to your list", error);
+  } else {
+    badge(tab, "+", "#2e7d32", 4000);
+  }
+}
+
+function fail(tab, title, message) {
+  badge(tab, "!", "#c4314b", 8000);
+  chrome.notifications.create({ type: "basic", iconUrl: "icon128.png", title, message });
+}
+
+/** Resolves once it is done, or with a message if it is not. */
+function send(request) {
   return new Promise((resolve) => {
     const port = chrome.runtime.connectNative(HOST);
     port.onMessage.addListener((reply) => {
@@ -89,7 +106,7 @@ function send(url) {
           : `The stream program stopped. ${reason}`,
       );
     });
-    port.postMessage({ url });
+    port.postMessage(request);
   });
 }
 

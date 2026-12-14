@@ -1,7 +1,11 @@
 //! Files in `%APPDATA%\lurktui`: `config.toml` is written by the user only,
-//! `state.json` by the program only.
+//! `state.json` by the program only. For `extras.txt`, see `extras.rs`.
 
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -93,6 +97,8 @@ pub struct State {
     pub categories: Vec<Game>,
     /// Twitch logins to notify about when they go live.
     pub bells: Vec<String>,
+    /// Links from `extras.txt` to notify about.
+    pub extra_bells: Vec<String>,
     /// Playback settings by target label.
     pub channels: BTreeMap<String, Playback>,
 }
@@ -120,16 +126,22 @@ impl State {
     pub fn update(change: impl FnOnce(&mut Self)) -> Result<Self> {
         let mut state = Self::load()?;
         change(&mut state);
-        let dir = dir()?;
-        fs::create_dir_all(&dir)?;
-        let tmp = dir.join("state.json.tmp");
-        fs::write(&tmp, serde_json::to_string_pretty(&state)?)?;
-        fs::rename(&tmp, dir.join("state.json")).context("cannot save state.json")?;
+        let text = serde_json::to_string_pretty(&state)?;
+        write(&dir()?.join("state.json"), &text)?;
         Ok(state)
     }
 }
 
-fn dir() -> Result<PathBuf> {
+/// Replaces the file in one step, so it is never left half written.
+pub fn write(path: &Path, text: &str) -> Result<()> {
+    fs::create_dir_all(dir()?)?;
+    let tmp = path.with_added_extension("tmp");
+    fs::write(&tmp, text)
+        .and_then(|()| fs::rename(&tmp, path))
+        .with_context(|| format!("cannot save {}", path.display()))
+}
+
+pub fn dir() -> Result<PathBuf> {
     Ok(dirs::config_dir()
         .context("no AppData folder")?
         .join("lurktui"))
