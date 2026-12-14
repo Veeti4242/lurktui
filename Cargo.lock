@@ -2103,6 +2103,7 @@ dependencies = [
  "toml",
  "ureq",
  "url",
+ "windows-sys 0.101.0",
  "winreg",
  "zune-jpeg",
 ]

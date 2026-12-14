@@ -76,6 +76,17 @@ Each chat gets its own Chatterino window with just that channel, even if Chatter
 
 YouTube chat opens in the browser and needs the link of the video. There is no chat for TikTok.
 
+## Browser extension
+
+For Opera, Chrome, Edge and Brave. It opens the page or link you are on in mpv, for all three sites.
+
+1. Run `stream extension`. It writes the extension to `%LOCALAPPDATA%\stream\extension` and tells the browsers where `stream` is.
+2. Open the browser's extensions page, turn on Developer mode, choose "Load unpacked" and that folder.
+
+Then use the toolbar button, Alt+W, or right-click a page or link and choose "Open in mpv". The page's own video is paused once mpv plays. The button shows `…` while opening, `▶` when it plays and `!` if it failed, with the reason in a notification.
+
+It uses the same quality and chat settings as the list. It sees a page only when you use it there. After updating `stream`, run `stream extension` again and reload the extension.
+
 ## Files
 
 | What | Where |
@@ -84,6 +95,8 @@ YouTube chat opens in the browser and needs the link of the video. There is no c
 | Favourites, bells, channel settings and Client ID | `%APPDATA%\stream\state.json` |
 | Twitch login | Windows Credential Manager, `twitch.stream-tui` |
 | Name for notifications | registry, `HKCU\Software\Classes\AppUserModelId\stream-tui` |
+| Browser extension, and the file that names this program to browsers | `%LOCALAPPDATA%\stream\extension`, `native-host.json` |
+| Its registration | registry, `NativeMessagingHosts\stream_tui` under `HKCU\Software\Google\Chrome`, `Microsoft\Edge` and `Chromium` |
 | streamlink logs, kept for 7 days | `%LOCALAPPDATA%\stream\logs` |
 
 `config.toml`, with the defaults:
@@ -119,10 +132,8 @@ Player options stay in streamlink's own config.
 | `src/cover.rs` | loads category covers and draws them as characters |
 | `src/list.rs` | the loop that loads data and carries out the actions |
 | `src/notify.rs` | Windows notifications |
+| `extension/` | the browser extension |
+| `src/browser.rs` | installs the extension and answers it |
 | `src/store.rs` | settings and favourites |
 
 `cargo test` needs no network or account.
-
-## Next
-
-A browser extension (Opera GX) that sends the current page or a link to `stream`, using native messaging.

@@ -28,4 +28,5 @@ strip = true
 
 [target."cfg(windows)".dependencies]
 tauri-winrt-notification = "0.8.1"
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Console"] }
 winreg = "0.56.0"

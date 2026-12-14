@@ -1,4 +1,5 @@
 mod app;
+mod browser;
 mod chat;
 mod cover;
 mod launch;
@@ -58,10 +59,17 @@ enum Cmd {
     },
     /// Disconnect your Twitch account
     Logout,
+    /// Set up the browser extension
+    Extension,
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let result = if browser::is_caller(std::env::args_os().nth(1).as_deref()) {
+        browser::serve()
+    } else {
+        run(Cli::parse())
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("stream: {e:#}");
@@ -74,6 +82,7 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Cmd::Login { new_app }) => return twitch::login(new_app),
         Some(Cmd::Logout) => return twitch::logout(),
+        Some(Cmd::Extension) => return browser::install(),
         None => {}
     }
     let mut config = Config::load()?;
