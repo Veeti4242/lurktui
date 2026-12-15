@@ -90,6 +90,12 @@ impl Extra {
         read_check(&output.stdout)
     }
 
+    /// The link without `https://www.`, which `stream` takes as well.
+    pub fn short_link(&self) -> &str {
+        let url = self.target.url.trim_start_matches("https://");
+        url.trim_start_matches("www.")
+    }
+
     /// The target, with the chat that only a live YouTube stream has.
     pub fn live_target(&self, check: Option<&Check>) -> Target {
         let mut target = self.target.clone();
@@ -101,6 +107,21 @@ impl Extra {
         }
         target
     }
+}
+
+/// Checks them, a few at a time, and returns the checks in their order.
+pub fn check_all(extras: &[Extra]) -> Vec<Check> {
+    let mut checks = Vec::new();
+    for group in extras.chunks(PARALLEL) {
+        thread::scope(|scope| {
+            let running: Vec<_> = group.iter().map(|e| scope.spawn(|| e.check())).collect();
+            for check in running {
+                let failed = |_| Check::Failed("the check stopped".into());
+                checks.push(check.join().unwrap_or_else(failed));
+            }
+        });
+    }
+    checks
 }
 
 /// What Twitch calls a category of another site, in lower case.
@@ -192,10 +213,10 @@ fn without(text: &str, url: &str) -> String {
     text.split_inclusive('\n').filter(|l| !is_it(l)).collect()
 }
 
-/// Adds a link. That of a YouTube video adds its channel, as the next stream
-/// will be another video.
-pub fn add(target: &Target, name: &str) -> Result<Extra> {
-    let mut extra = match &target.chat {
+/// The channel of a link. That of a YouTube video is its channel, as the next
+/// stream will be another video.
+pub fn channel(target: &Target, name: &str) -> Result<Extra> {
+    Ok(match &target.chat {
         Chat::YouTube(_) => {
             let (channel, own_name) = youtube_channel(&target.url)?;
             let given = !name.trim().is_empty();
@@ -203,7 +224,12 @@ pub fn add(target: &Target, name: &str) -> Result<Extra> {
         }
         _ if target.url.contains("/videos/") => bail!("{} is not a channel", target.label),
         _ => Extra::new(target.clone(), name),
-    };
+    })
+}
+
+/// Adds a link, or the channel of a video.
+pub fn add(target: &Target, name: &str) -> Result<Extra> {
+    let mut extra = channel(target, name)?;
     // It has to stay on its line.
     extra.name = print::plain(&extra.name);
     store::write(&path()?, &with(&read()?, &extra)?)?;
@@ -280,16 +306,7 @@ fn show(as_json: bool) -> Result<()> {
     if extras.is_empty() {
         eprintln!("no extras yet (stream extra add LINK)");
     }
-    let mut checked: Vec<(&Extra, Check)> = Vec::new();
-    for group in extras.chunks(PARALLEL) {
-        thread::scope(|scope| {
-            let checks: Vec<_> = group.iter().map(|e| scope.spawn(|| e.check())).collect();
-            for (extra, check) in group.iter().zip(checks) {
-                let failed = |_| Check::Failed("the check stopped".into());
-                checked.push((extra, check.join().unwrap_or_else(failed)));
-            }
-        });
-    }
+    let mut checked: Vec<(&Extra, Check)> = extras.iter().zip(check_all(&extras)).collect();
     checked.sort_by_key(|(extra, check)| {
         let live = matches!(check, Check::Live(_));
         (!live, !favourites.contains(&extra.target.url))
@@ -390,6 +407,8 @@ pub mod tests {
         let chat = Chat::YouTube("W7pvTphFYrA".into());
         assert_eq!(nasa.live_target(Some(&live)).chat, chat);
         assert_eq!(nasa.live_target(Some(&Check::Offline)).chat, Chat::None);
+        assert_eq!(nasa.short_link(), "youtube.com/@NASA/live");
+        assert_eq!(Target::parse(nasa.short_link()).unwrap(), nasa.target);
         let kick = extra("kick.com/a", "");
         assert_eq!(kick.live_target(Some(&live)).chat, Chat::Kick("a".into()));
     }
