@@ -50,14 +50,13 @@ Use a terminal with 24-bit colour, such as Windows Terminal, to see the covers.
 
 ### Linux
 
-1. Install mpv with your package manager, and a current streamlink, for example with `pipx install streamlink`. Some distributions have an old one that no longer works with every site.
-2. Download the `linux-x64.tar.xz` from the [latest release](https://github.com/Veeti4242/lurktui/releases/latest) and put `stream` in a folder that is on your `PATH`, such as `~/.local/bin`. If there is none, or for another processor, build it with [Rust](https://rustup.rs) and a C compiler (`build-essential` on Debian and Ubuntu):
+```bash
+curl -fsSL https://raw.githubusercontent.com/Veeti4242/lurktui/main/install.sh | sh
+```
 
-   ```bash
-   cargo install --git https://github.com/Veeti4242/lurktui
-   ```
+This puts `stream` in `~/.local/bin` and installs what is missing: mpv and `notify-send` with your package manager, which asks for your password, and a current streamlink with pipx or uv, as some distributions have an old one that no longer works with every site. With `LURKTUI_NO_DEPS=1` before `sh`, it only says what is missing. Run it again to update lurktui. Then run `stream login`, then `stream`.
 
-3. Run `stream login`, then `stream`.
+By hand: install mpv and a current streamlink (`pipx install streamlink`), and put `stream` from the `linux-x64.tar.xz` of the [latest release](https://github.com/Veeti4242/lurktui/releases/latest) in a folder on your `PATH`. For another processor, build it with [Rust](https://rustup.rs) and a C compiler (`build-essential` on Debian and Ubuntu): `cargo install --git https://github.com/Veeti4242/lurktui`.
 
 What is different from Windows:
 
@@ -167,10 +166,12 @@ stream top              the most watched streams on Twitch
 stream search quin      find channels by name
 stream status           what is playing, and mpv's control pipe
 stream stop quin69      close a stream, or all without a name
-stream watch            a line when a channel goes live, changes category or ends
+stream watch            a line when a channel goes live, changes category or ends,
+                        on Twitch or, by link, on YouTube, TikTok and Kick
 stream chat quin69      a Twitch channel's chat as text
 stream fav add quin69   change the favourites (or `bell`, for notifications)
 stream extra            your own list from other sites, and who of it is live
+stream doctor           checks the setup and says what to fix
 ```
 
 They work together, and with other programs:
@@ -231,6 +232,8 @@ Everything in [streamlink's own config](https://streamlink.github.io/cli/config.
 
 ## If something does not work
 
+Run `stream doctor` first. It checks streamlink, mpv, the Twitch login, the settings and the extension, and says what to do about each problem.
+
 - **A stream does not open**: press `l` to see what streamlink says, including the exact command. Updating streamlink fixes most problems after a site has changed.
 - **"mpv was not found"**: install it as above, or set `player` in streamlink's config to its full path.
 - **"not logged in to Twitch"**: run `stream login`. A login expires after 30 days without use.
@@ -240,7 +243,7 @@ Otherwise, [open an issue](https://github.com/Veeti4242/lurktui/issues) with the
 
 ## Privacy
 
-lurktui has no server and collects nothing. It talks to Twitch for the lists, covers and `stream chat`, and to YouTube for the thumbnails of your extras and the channel of a video you add. streamlink talks to the sites you watch and those of your extras. Your Twitch login is kept in the Windows Credential Manager, or on Linux in a file only you can read.
+lurktui has no server and collects nothing. It talks to Twitch for the lists, covers and `stream chat`, and to YouTube for the thumbnails of your extras and the channel of a video you add. `stream doctor` asks GitHub and PyPI for the newest lurktui and streamlink. streamlink talks to the sites you watch and those of your extras. Your Twitch login is kept in the Windows Credential Manager, or on Linux in a file only you can read.
 
 <details>
 <summary>What it saves on Windows, and where</summary>

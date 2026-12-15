@@ -64,3 +64,21 @@ jobs:
           mv lurktui-windows-x64.zip "lurktui-$TAG-windows-x64.zip"
           mv lurktui-linux-x64.tar.xz "lurktui-$TAG-linux-x64.tar.xz"
           gh release create "$TAG" "lurktui-$TAG"-* --title "lurktui $TAG" --generate-notes
+
+  winget:
+    # Sends the new version to winget as a pull request. Needs the secret
+    # WINGET_TOKEN, a classic token with public_repo and workflow, and a fork
+    # of microsoft/winget-pkgs; without the secret it does nothing.
+    needs: publish
+    runs-on: ubuntu-latest
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - if: env.WINGET_TOKEN != ''
+        # A fixed commit, as the step gets the token.
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54
+        with:
+          identifier: Veeti4242.lurktui
+          release-tag: ${{ github.ref_name }}
+          installers-regex: 'windows-x64\.zip$'
+          token: ${{ secrets.WINGET_TOKEN }}
