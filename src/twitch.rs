@@ -238,6 +238,15 @@ impl Client {
         Ok((live, offline))
     }
 
+    /// The name of the logged in user, which also proves that the login works.
+    pub fn user_login(&mut self) -> Result<String> {
+        let reply = self.get("users", &[])?;
+        let login = reply["data"][0]["login"].as_str();
+        login
+            .map(str::to_owned)
+            .context("unexpected reply from Twitch")
+    }
+
     /// Reads every page of a list.
     fn all<T: DeserializeOwned>(&mut self, path: &str, query: &[(&str, &str)]) -> Result<Vec<T>> {
         const MAX_PAGES: usize = 50;

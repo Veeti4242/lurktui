@@ -219,7 +219,14 @@ fn option_value<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     }
 }
 
-fn streamlink_config() -> Option<PathBuf> {
+/// An option of streamlink's config; the last one counts, as in streamlink.
+pub fn streamlink_option(name: &str) -> Option<String> {
+    let text = streamlink_config().and_then(|path| fs::read_to_string(path).ok())?;
+    let found = text.lines().rev().find_map(|l| option_value(l, name));
+    found.map(str::to_owned)
+}
+
+pub fn streamlink_config() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("streamlink").join("config"))
 }
 

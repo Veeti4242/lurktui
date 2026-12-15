@@ -2,6 +2,7 @@ mod app;
 mod browser;
 mod chat;
 mod cover;
+mod doctor;
 mod extras;
 mod irc;
 mod launch;
@@ -108,7 +109,8 @@ enum Cmd {
     Stop { target: Option<String> },
     /// Print a line when a channel goes live, changes category or goes offline
     Watch {
-        /// Twitch channels; yours if there are none. Those named are also
+        /// Twitch channels, or links of YouTube, TikTok and Kick channels; your
+        /// Twitch channels and extras if there are none. Those named are also
         /// reported if they are live already
         channels: Vec<String>,
         /// Only report channels that start this category; part of the name is enough
@@ -163,6 +165,8 @@ enum Cmd {
     Logout,
     /// Set up the browser extension
     Extension,
+    /// Check what lurktui needs, and tell what to do about what is missing
+    Doctor,
 }
 
 #[derive(Subcommand)]
@@ -259,6 +263,7 @@ fn run_command(command: Cmd) -> Result<()> {
         Cmd::Login { own_app } => twitch::login(own_app),
         Cmd::Logout => twitch::logout(),
         Cmd::Extension => browser::install(),
+        Cmd::Doctor => doctor::run(),
     }
 }
 
